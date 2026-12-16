@@ -71,7 +71,10 @@ interface Props {
   bg: Background;
   /** The design's drawing size (640 for the main globe, 400 for related ones). */
   designSize: number;
+  /** Sphere radius at the design size; it scales with the space the globe gets. */
   radius: number;
+  /** Take the container's full width, as tall as the window allows; otherwise a square up to designSize. */
+  fill?: boolean;
   /** Target zoom from the parent; changes to it are eased in. */
   zoom?: number;
   /** Called (throttled) while a gesture changes the zoom, and once when it settles. */
@@ -87,11 +90,11 @@ interface Props {
 export const clampZ = (z: number) => Math.max(0.5, Math.min(3, z));
 const ALPHA_STEPS = 20;
 
-export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick, onBackground, hint, label, rotation }: Props) {
+export function Globe({ scene, bg, designSize, radius, fill = false, zoom = 1, onZoom, onPick, onBackground, hint, label, rotation }: Props) {
   const rot = rotation;
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [css, setCss] = useState(designSize);
+  const [box, setBox] = useState({ w: designSize, h: designSize });
   const hits = useRef<Array<{ key: string; sat?: string; x: number; y: number; r: number }>>([]);
   const hover = useRef<{ key: string; sat?: string } | null>(null);
   const dirty = useRef(true);
@@ -170,14 +173,30 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setCss(Math.max(240, Math.min(designSize, Math.floor(el.clientWidth)))));
+    const measure = () => {
+      const w = Math.max(240, Math.floor(el.clientWidth));
+      if (fill) {
+        // Full width, and as tall as fits in the window (leaving room for the controls).
+        const h = Math.round(Math.max(420, Math.min(window.innerHeight - 200, 1000, w * 0.8)));
+        setBox((b) => (b.w === w && b.h === h ? b : { w, h }));
+      } else {
+        const side = Math.min(designSize, w);
+        setBox((b) => (b.w === side && b.h === side ? b : { w: side, h: side }));
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [designSize]);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [designSize, fill]);
 
   useEffect(() => {
     dirty.current = true;
-  }, [scene, bg, css]);
+  }, [scene, bg, box]);
 
   // ---------- drawing ----------
   useEffect(() => {
@@ -198,14 +217,15 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
       last.current = key;
       dirty.current = false;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const px = Math.round(css * dpr);
-      if (cv.width !== px) {
-        cv.width = px;
-        cv.height = px;
+      const pw = Math.round(box.w * dpr);
+      const ph = Math.round(box.h * dpr);
+      if (cv.width !== pw || cv.height !== ph) {
+        cv.width = pw;
+        cv.height = ph;
       }
       const ctx = cv.getContext('2d');
       if (!ctx) return;
-      paint(ctx, dpr * (css / designSize));
+      paint(ctx, dpr);
     };
 
     const paint = (ctx: CanvasRenderingContext2D, scale: number) => {
@@ -213,27 +233,31 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
       const sc = sceneRef.current;
       const U = unitsRef.current;
       const z = live.current;
-      const W = designSize;
-      const C = W / 2;
-      const R = radius;
-      const toCss = css / W;
+      // Drawing units are CSS pixels. The sphere grows with the space; nodes and text keep their
+      // size (shrinking only when the globe is smaller than the design), so a bigger globe spreads
+      // a dense graph out instead of just magnifying it.
+      const side = Math.min(box.w, box.h);
+      const CX = box.w / 2;
+      const CY = box.h / 2;
+      const R = side * (radius / designSize);
+      const ns = Math.min(1, side / designSize);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
       ctx.save();
-      ctx.translate(C, C);
+      ctx.translate(CX, CY);
       ctx.scale(z, z);
-      ctx.translate(-C, -C);
+      ctx.translate(-CX, -CY);
 
       // Sphere: radial-gradient(circle at 36% 30%, s1 0%, s2 52%, s3 100%)
-      const gx = C - R + 0.72 * R;
-      const gy = C - R + 0.6 * R;
+      const gx = CX - R + 0.72 * R;
+      const gy = CY - R + 0.6 * R;
       const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, 2 * R * 0.948);
       grad.addColorStop(0, G.s1);
       grad.addColorStop(0.52, G.s2);
       grad.addColorStop(1, G.s3);
       ctx.beginPath();
-      ctx.arc(C, C, R - 0.5, 0, Math.PI * 2);
+      ctx.arc(CX, CY, R - 0.5, 0, Math.PI * 2);
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.lineWidth = 1;
@@ -250,8 +274,8 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
         const f = (l * Math.PI) / 180;
         const rr = R * Math.cos(f);
         const cy3 = R * Math.sin(f);
-        const cx = C + M[1] * cy3;
-        const cy = C + M[4] * cy3;
+        const cx = CX + M[1] * cy3;
+        const cy = CY + M[4] * cy3;
         const a = rr * M[0];
         const b = rr * M[2];
         const c = rr * M[3];
@@ -281,14 +305,14 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
         const ux = U[i * 3];
         const uy = U[i * 3 + 1];
         const uz = U[i * 3 + 2];
-        X[i] = C + R * (M[0] * ux + M[1] * uy + M[2] * uz);
-        Y[i] = C + R * (M[3] * ux + M[4] * uy + M[5] * uz);
+        X[i] = CX + R * (M[0] * ux + M[1] * uy + M[2] * uz);
+        Y[i] = CY + R * (M[3] * ux + M[4] * uy + M[5] * uz);
         D[i] = (M[6] * ux + M[7] * uy + M[8] * uz + 1) / 2;
       }
 
       const hov = hover.current;
       const hitList: typeof hits.current = [];
-      const sizeOf = (i: number) => sc.nodes[i].base * (0.8 + 0.4 * D[i]);
+      const sizeOf = (i: number) => sc.nodes[i].base * (0.8 + 0.4 * D[i]) * ns;
       const focus = sc.focus && sc.focus.size ? sc.focus : null;
       const inFocus = (i: number) => !focus || focus.has(i);
       const opOf = (n: GNode, d: number) => {
@@ -303,9 +327,9 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
       };
       const prep = (c: CanvasRenderingContext2D) => {
         c.setTransform(scale, 0, 0, scale, 0, 0);
-        c.translate(C, C);
+        c.translate(CX, CY);
         c.scale(z, z);
-        c.translate(-C, -C);
+        c.translate(-CX, -CY);
       };
 
       // With a node in focus, everything else goes on a background layer: faded, unlabelled and,
@@ -460,15 +484,15 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
       }
 
       // Satellite positions (only around nodes in focus when there is one).
-      const sats: Array<{ i: number; s: GSat; x: number; y: number }> = [];
+      const sats: Array<{ i: number; s: GSat; x: number; y: number; d: number }> = [];
       for (const i of special) {
         const n = sc.nodes[i];
         if (!n.sats?.length || (focus && !n.selected)) continue;
         const k = n.sats.length;
-        const orbit = (n.base / 2 + 18 + k * 3) * (0.8 + 0.4 * D[i]);
+        const orbit = (n.base / 2 + 18 + k * 3) * (0.8 + 0.4 * D[i]) * ns;
         n.sats.forEach((s, j) => {
           const ang = (j / k) * Math.PI * 2 - Math.PI / 2 + phase * 0.3;
-          sats.push({ i, s, x: X[i] + Math.cos(ang) * orbit, y: Y[i] + Math.sin(ang) * orbit });
+          sats.push({ i, s, x: X[i] + Math.cos(ang) * orbit, y: Y[i] + Math.sin(ang) * orbit, d: s.d * ns });
         });
       }
 
@@ -500,7 +524,7 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
       }
       sats.forEach((p, k) => {
         const isHover = !!hov && hov.key === sc.nodes[p.i].key && hov.sat === p.s.key;
-        cands.push({ key: `s${k}`, x: p.x + p.s.d / 2 + 5, y: p.y, w: widthOf(p.s.label, SAT_FONT), h: 11, prio: isHover ? 1000 : sc.nodes[p.i].selected ? 800 : 400 });
+        cands.push({ key: `s${k}`, x: p.x + p.d / 2 + 5, y: p.y, w: widthOf(p.s.label, SAT_FONT), h: 11, prio: isHover ? 1000 : sc.nodes[p.i].selected ? 800 : 400 });
       });
       cands.sort((a, b) => b.prio - a.prio);
       const placed: Cand[] = [];
@@ -535,24 +559,24 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
         ctx.moveTo(X[p.i], Y[p.i]);
         ctx.lineTo(p.x, p.y);
         ctx.stroke();
-        circle(p.x, p.y, p.s.d, p.s.color, p.s.border, dimS, { color: p.s.color, blur: 6 });
-        if (p.s.risk) circle(p.x + p.s.d / 2, p.y - p.s.d / 2, 10, p.s.risk, { w: 1, color: G.panel }, dimS, null);
-        if (shown.has(`s${k}`)) text(p.s.label, p.x + p.s.d / 2 + 5, p.y, SAT_FONT, G.labelHi, dimS);
-        hitList.push({ key: n.key, sat: p.s.key, x: (C + (p.x - C) * z) * toCss, y: (C + (p.y - C) * z) * toCss, r: Math.max(6, (p.s.d / 2) * z * toCss) });
+        circle(p.x, p.y, p.d, p.s.color, p.s.border, dimS, { color: p.s.color, blur: 6 });
+        if (p.s.risk) circle(p.x + p.d / 2, p.y - p.d / 2, 10, p.s.risk, { w: 1, color: G.panel }, dimS, null);
+        if (shown.has(`s${k}`)) text(p.s.label, p.x + p.d / 2 + 5, p.y, SAT_FONT, G.labelHi, dimS);
+        hitList.push({ key: n.key, sat: p.s.key, x: CX + (p.x - CX) * z, y: CY + (p.y - CY) * z, r: Math.max(6, (p.d / 2) * z) });
       });
       ctx.globalAlpha = 1;
       ctx.restore();
 
       // Picking order: satellites first, then nodes from nearest to farthest.
       const byDepth = Array.from({ length: N }, (_, i) => i).sort((a, b) => Number(inFocus(b)) - Number(inFocus(a)) || D[b] - D[a]);
-      for (const i of byDepth) hitList.push({ key: sc.nodes[i].key, x: (C + (X[i] - C) * z) * toCss, y: (C + (Y[i] - C) * z) * toCss, r: Math.max(6, (sizeOf(i) / 2) * z * toCss) });
+      for (const i of byDepth) hitList.push({ key: sc.nodes[i].key, x: CX + (X[i] - CX) * z, y: CY + (Y[i] - CY) * z, r: Math.max(6, (sizeOf(i) / 2) * z) });
       hits.current = hitList;
     };
 
     dirty.current = true;
     draw();
     return onFrame(draw);
-  }, [css, designSize, radius, rot]);
+  }, [box, designSize, radius, rot]);
 
   // ---------- input: drag rotates, a tap picks, pinch / wheel zooms ----------
   useEffect(() => {
@@ -703,8 +727,8 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
 
   return (
     <div ref={wrap} className="globe-wrap">
-      <div className="globe" style={{ width: css, height: css }}>
-        <canvas ref={canvas} role="img" aria-label={label} style={{ width: css, height: css, cursor: 'grab', touchAction: 'none' }} />
+      <div className="globe" style={{ width: box.w, height: box.h }}>
+        <canvas ref={canvas} role="img" aria-label={label} style={{ width: box.w, height: box.h, cursor: 'grab', touchAction: 'none' }} />
         {hint && <div className="globe-hint">{hint}</div>}
       </div>
     </div>

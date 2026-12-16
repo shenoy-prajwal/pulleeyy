@@ -559,7 +559,7 @@ function ReviewReady({ data, theme: T, bg: G, relatedDefault, summarize, onOpenL
         {!!data.warnings.length && <div className="banner warn">{data.warnings.map((w) => <div key={w}>{w}</div>)}</div>}
       </div>
 
-      <div className="row" style={{ gap: 20, alignItems: 'flex-start' }}>
+      <div className="col" style={{ gap: 20 }}>
         <section className="panel" aria-label="Component graph">
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <div>
@@ -583,7 +583,7 @@ function ReviewReady({ data, theme: T, bg: G, relatedDefault, summarize, onOpenL
               {sel && <button className="gbtn" onClick={clearSelection} style={{ borderColor: G.labelHi }}>Clear selection</button>}
             </div>
           </div>
-          <Globe scene={scene} bg={G} designSize={640} radius={250} zoom={zoom} onZoom={setZoom} onPick={pickMain} onBackground={sel && !sel.repo ? clearSelection : undefined} hint={hint} rotation={mainRot}
+          <Globe scene={scene} bg={G} designSize={640} radius={282} fill zoom={zoom} onZoom={setZoom} onPick={pickMain} onBackground={sel && !sel.repo ? clearSelection : undefined} hint={hint} rotation={mainRot}
             label={`Globe of ${vis.length} components in ${repoFull}; ${list.length} changed. Use the Changed components list to select one.`} />
           <div className="legend">
             <b>Lines changed</b>
@@ -602,7 +602,8 @@ function ReviewReady({ data, theme: T, bg: G, relatedDefault, summarize, onOpenL
           </div>
         </section>
 
-        <aside className="side">
+        {/* Everything about the selection sits below the globe, which gets the full width. */}
+        <div className="details">
           <section className="card col" style={{ gap: 12 }}>
             <div>
               <h2>Changed components</h2>
@@ -706,7 +707,7 @@ function ReviewReady({ data, theme: T, bg: G, relatedDefault, summarize, onOpenL
           </section>
 
           {detail && (detail.hunks.length > 0 || detail.noPatch) && (
-            <section className="card col" style={{ gap: 12 }}>
+            <section className="card col wide" style={{ gap: 12 }}>
               <div>
                 <h2>Change set</h2>
                 <div className="sub">
@@ -748,7 +749,7 @@ function ReviewReady({ data, theme: T, bg: G, relatedDefault, summarize, onOpenL
               </div>
             </section>
           )}
-        </aside>
+        </div>
       </div>
 
       <section className="card col" style={{ gap: 14 }}>

@@ -103,7 +103,7 @@ table.t { width: 100%; min-width: 1040px; border-collapse: separate; border-spac
 /* Review */
 .review { max-width: 1360px; margin: 0 auto; padding: 24px 32px 40px; display: flex; flex-direction: column; gap: 20px; }
 .review h1 { margin: 0; font: 600 30px/1.2 'Space Grotesk', Inter, sans-serif; color: var(--text); }
-.panel { flex: 999 1 620px; min-width: 0; background: var(--g-panel); border: 1px solid var(--g-bd); border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 14px; color: var(--g-body); }
+.panel { min-width: 0; background: var(--g-panel); border: 1px solid var(--g-bd); border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 14px; color: var(--g-body); }
 .panel h2 { margin: 0; font: 600 18px 'Space Grotesk', Inter, sans-serif; color: var(--g-text); }
 .panel .sub { color: var(--g-muted); }
 .seg { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--g-btnBd); border-radius: 10px; }
@@ -189,3 +189,8 @@ aside.side { flex: 1 1 380px; min-width: 300px; display: flex; flex-direction: c
 /* Items in height-capped scrolling lists keep their own height (the list scrolls instead);
    without this, cards with overflow: hidden shrink to slivers once the list is full. */
 .hunks > *, .clist > *, .repo-list > *, .owners > *, .risk, .rel-hits > * { flex-shrink: 0; }
+/* Below the full-width globe: the selection's cards side by side, the change set across the row. */
+.details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 16px; align-items: start; }
+.details > .wide { grid-column: 1 / -1; }
+.details > .wide .hunks { max-height: 640px; }
+.details .clist { max-height: 420px; }
