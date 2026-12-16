@@ -4,12 +4,12 @@ services:
     image: pulleeyy:local
     ports:
       # Bound to this machine only: the server can hold a GitHub token.
-      - "127.0.0.1:${PULLEY_PORT:-3800}:3800"
+      - "127.0.0.1:${PULLEEYY_PORT:-3800}:3800"
     environment:
       # Optional. Without it, connect in the UI with a personal access token,
       # or pass your GitHub CLI login: GITHUB_TOKEN=$(gh auth token) docker compose up
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      PULLEY_DEMO: ${PULLEY_DEMO:-}
+      PULLEEYY_DEMO: ${PULLEEYY_DEMO:-}
       GITHUB_API_URL: ${GITHUB_API_URL:-https://api.github.com}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
     volumes:

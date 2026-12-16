@@ -1,4 +1,4 @@
-import type { Dashboard, DeviceStart, RepoChoice, ReviewJob, Session, Setup } from '../shared/types';
+import type { Dashboard, DeviceStart, RepoOwner, RepoPage, ReviewJob, Session, Setup } from '../shared/types';
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -20,7 +20,10 @@ export const api = {
   deviceStart: () => call<DeviceStart>('POST', '/api/auth/device/start', {}),
   devicePoll: () => call<{ status: 'pending' } | ({ status: 'done' } & Auth) | { status: 'error'; error: string }>('POST', '/api/auth/device/poll', {}),
   disconnect: () => call<{ ok: true }>('POST', '/api/auth/disconnect', {}),
-  repos: (via: string) => call<RepoChoice[]>('GET', `/api/repos?via=${encodeURIComponent(via)}`),
+  owners: (via: string) => call<RepoOwner[]>('GET', `/api/owners?via=${encodeURIComponent(via)}`),
+  repos: (via: string, owner: RepoOwner, page: number) =>
+    call<RepoPage>('GET', `/api/repos?via=${encodeURIComponent(via)}&owner=${encodeURIComponent(owner.login)}&kind=${owner.kind}&page=${page}`),
+  openPrs: (via: string, repos: string[]) => call<Record<string, number>>('POST', '/api/open-prs', { via, repos }),
   saveSetup: (s: Omit<Setup, 'connectedAt'> & { connectedAt?: number }) => call<Setup>('PUT', '/api/setup', s),
   dashboard: () => call<Dashboard>('GET', '/api/dashboard'),
   sync: () => call<{ ok: true }>('POST', '/api/sync', {}),

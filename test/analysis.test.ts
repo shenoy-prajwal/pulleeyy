@@ -166,7 +166,7 @@ describe('files and layers', () => {
 
 describe('readTarGz', () => {
   it('streams files out of a gzipped tarball, stripping the top directory', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pulley-tar-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pulleeyy-tar-'));
     const top = path.join(dir, 'owner-repo-abc123');
     fs.mkdirSync(path.join(top, 'src', 'deep', 'very-long-directory-name-to-force-extended-headers-in-the-archive-format-xx'), { recursive: true });
     fs.writeFileSync(path.join(top, 'README.md'), '# hi\n');
@@ -244,5 +244,23 @@ describe('footnote text', () => {
     const { footnotesFor } = await import('../web/footnotes.js');
     const { notes } = footnotesFor('- New migration `0042_refund_lines` is **required** for _all_ tenants', [], {});
     expect(notes[0].text).toBe('New migration 0042_refund_lines is required for all tenants');
+  });
+});
+
+describe('snapshot indexing', () => {
+  it('replaces what a file contributed instead of duplicating it', async () => {
+    const { indexFile, dropFile } = await import('../server/snapshot.js');
+    const { emptyContracts } = await import('../server/analysis/contracts.js');
+    const snap = { imports: {}, contracts: emptyContracts() } as Parameters<typeof indexFile>[0];
+    const v1 = "import { Router } from 'express';\nconst router = Router();\nrouter.get('/v1/orders/:id', h);\nfetch('/v1/carts/1/items');";
+    indexFile(snap, 'src/routes.ts', v1);
+    indexFile(snap, 'src/routes.ts', v1);
+    expect(snap.contracts.routes).toEqual([{ path: '/v1/orders/:id', file: 'src/routes.ts' }]);
+    expect(snap.contracts.refs['src/routes.ts']).toEqual(['/v1/carts/1/items']);
+    indexFile(snap, 'package.json', '{"name":"@acme/ui","main":"dist/index.js"}');
+    dropFile(snap, 'src/routes.ts');
+    dropFile(snap, 'package.json');
+    expect(snap.contracts).toEqual(emptyContracts());
+    expect(snap.imports).toEqual({});
   });
 });

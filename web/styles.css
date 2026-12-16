@@ -170,3 +170,19 @@ aside.side { flex: 1 1 380px; min-width: 300px; display: flex; flex-direction: c
 .sev { display: inline-block; padding: 2px 7px; border-radius: 999px; color: #FFFFFF; font: 600 10px/16px Inter, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; }
 .mini-btn { min-height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--bd2); background: var(--card); color: var(--text); font: 500 12px Inter, sans-serif; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
 .orig { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--thead); font-size: 12px; line-height: 1.5; color: var(--body); white-space: pre-wrap; overflow-wrap: anywhere; }
+.onboard.wide { max-width: 920px; }
+.picker { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
+.owners { flex: 0 0 230px; max-height: 470px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+.owner { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--bd); background: var(--card); color: var(--text); cursor: pointer; text-align: left; font-family: Inter, sans-serif; }
+.owner.on { border-color: var(--accent); background: var(--selBg); }
+.owner-avatar { flex: none; width: 30px; height: 30px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: var(--thead); border: 1px solid var(--bd2); font: 600 13px Inter, sans-serif; color: var(--text); }
+.owner-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.owner-name { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.owner-meta { font-size: 12px; color: var(--muted); }
+.owner-count { flex: none; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--onAccent); font: 600 11px/22px Inter, sans-serif; text-align: center; }
+.repos-pane { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.repos-pane .repo-list { max-height: 400px; }
+@media (max-width: 640px) { .owners { flex: 1 1 100%; max-height: 220px; } }
+.select-wrap { position: relative; display: inline-flex; }
+.select { appearance: none; -webkit-appearance: none; min-height: 44px; max-width: 320px; padding: 0 36px 0 14px; border-radius: 999px; border: 1px solid var(--bd2); background: var(--card); color: var(--text); font: 500 14px Inter, sans-serif; cursor: pointer; text-overflow: ellipsis; }
+.select-wrap::after { content: ''; position: absolute; right: 15px; top: 50%; width: 7px; height: 7px; border-right: 1.6px solid var(--muted); border-bottom: 1.6px solid var(--muted); transform: translateY(-70%) rotate(45deg); pointer-events: none; }

@@ -8,7 +8,7 @@ import { config } from './config.js';
 import { graphql, rawFile, rest, restPaged } from './github.js';
 import { buildGraph } from './graph.js';
 import { PR_FIELDS, type GqlPr, defaultBranches, toSummary } from './prs.js';
-import { loadSnapshot } from './snapshot.js';
+import { getBase } from './snapshot.js';
 import { getLinks, getRepoInfo, incomingLinks, loadRepoInfo } from './sync.js';
 import { isIgnoredPath, langOf } from './analysis/files.js';
 import { extractImports, resolveImports, type RawImports } from './analysis/imports.js';
@@ -26,7 +26,7 @@ interface ApiFile {
   previous_filename?: string;
 }
 
-type DetailPr = GqlPr & { body: string; headRefOid: string; baseRefOid: string; headRepository: { nameWithOwner: string } | null };
+type DetailPr = GqlPr & { body: string; headRefOid: string; baseRefOid: string; headRepository: { nameWithOwner: string } | null; baseRef: { target: { oid: string } } | null };
 
 const DETAIL = `
 query($owner: String!, $name: String!, $number: Int!) {
@@ -35,6 +35,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       ${PR_FIELDS}
       body baseRefOid
       headRepository { nameWithOwner }
+      baseRef { target { oid } }
     }
   }
 }`;
@@ -154,12 +155,17 @@ export async function buildReview(token: string, owner: string, repo: string, nu
     warnings.push(`Could not compute the merge base, so the base branch tip is used instead (${(e as Error).message}).`);
   }
 
-  // Old-side files whose text we need, to find the symbols that deleted lines belonged to.
+  // Old-side files whose text we need, to find the symbols that deleted lines belonged to. Patch line
+  // numbers refer to the merge base, so these few files are read there.
   const basePathOf = (f: ApiFile) => (f.status === 'renamed' && f.previous_filename ? f.previous_filename : f.filename);
   const needBase = new Set(files.filter((f) => f.status !== 'added' && f.status !== 'copied' && f.patch).map(basePathOf));
+  const baseTexts = new Map<string, string>();
 
-  step('Downloading the base snapshot');
-  const { snap, texts: baseTexts } = await loadSnapshot(token, owner, repo, mergeBase, needBase, (d) => step('Downloading the base snapshot', d));
+  // The globe's tree and imports come from the base branch's cached snapshot, shared by every PR
+  // that targets it: downloaded once, then only brought forward when new commits land.
+  const baseTip = gpr.baseRef?.target.oid || gpr.baseRefOid;
+  step('Loading the base', `${gpr.baseRefName} @ ${baseTip.slice(0, 7)}`);
+  const snap = await getBase(token, `${owner}/${repo}`, gpr.baseRefName, baseTip, (d) => step('Loading the base', d));
 
   const withPatch = files.filter((f) => f.status !== 'removed' && f.patch && !isIgnoredPath(f.filename));
   const headTargets = withPatch.slice(0, 400);
@@ -278,7 +284,7 @@ export async function buildReview(token: string, owner: string, repo: string, nu
 
   return {
     pr: { ...summary, linked: Array.from(refs.values()), headSha: gpr.headRefOid, baseSha: mergeBase, body: gpr.body || '' },
-    snapshot: { ref: gpr.baseRefName, sha: mergeBase, sample: false, totalFiles, shownFiles: nodes.length },
+    snapshot: { ref: gpr.baseRefName, sha: snap.sha, sample: false, totalFiles, shownFiles: nodes.length },
     layers,
     nodes,
     changes,
@@ -313,7 +319,7 @@ export function reviewJob(token: string, owner: string, repo: string, number: nu
       job.at = Date.now();
     })
     .catch((e: Error) => {
-      console.error(`[pulley] review ${key} failed:`, e);
+      console.error(`[pulleeyy] review ${key} failed:`, e);
       job.state = { status: 'error', error: e.message || String(e) };
       job.at = Date.now();
     });

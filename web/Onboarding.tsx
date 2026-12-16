@@ -1,7 +1,7 @@
 // First-run setup (and Settings): connect GitHub, choose repositories, sync preferences.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AuthVia, DeviceStart, IntervalId, RepoChoice, Session, Setup, WindowId } from '../shared/types';
+import type { AuthVia, DeviceStart, IntervalId, RepoChoice, RepoOwner, Session, Setup, WindowId } from '../shared/types';
 import { api, type Auth } from './api';
 import { DOT, INTERVALS, WINDOW_LABELS, fmtAgo, plural } from './util';
 
@@ -35,6 +35,8 @@ function GitHubMark() {
   );
 }
 
+const keyOfOwner = (o: RepoOwner | undefined) => (o ? `${o.kind}:${o.login}` : '');
+
 interface Props {
   session: Session;
   onDone: (setup: Setup) => void;
@@ -50,7 +52,12 @@ export function Onboarding({ session, onDone, onDisconnected }: Props) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [device, setDevice] = useState<DeviceStart | null>(null);
-  const [repos, setRepos] = useState<RepoChoice[] | null>(null);
+  const [owners, setOwners] = useState<RepoOwner[] | null>(null);
+  const [ownersError, setOwnersError] = useState('');
+  const [ownerKey, setOwnerKey] = useState('');
+  const [pages, setPages] = useState<Record<string, { repos: RepoChoice[]; next: string | null; total: number | null; loading: boolean; error?: string; counted?: boolean }>>({});
+  const [extraRepos, setExtraRepos] = useState<RepoChoice[]>([]);
+  const loading = useRef(new Set<string>());
   const [repoError, setRepoError] = useState('');
   const [watch, setWatch] = useState<Set<string>>(new Set(existing?.repos || []));
   const [filter, setFilter] = useState('');
@@ -66,27 +73,83 @@ export function Onboarding({ session, onDone, onDisconnected }: Props) {
     if (pollRef.current) window.clearTimeout(pollRef.current);
   }, []);
 
-  // Load the repositories this connection can watch when reaching step 2.
+  // Step 2: the accounts and organizations this connection can see.
   useEffect(() => {
     if (step !== 2 || !auth) return;
     let live = true;
-    setRepos(null);
-    setRepoError('');
+    setOwners(null);
+    setOwnersError('');
+    setPages({});
+    loading.current.clear();
     api
-      .repos(auth.via)
+      .owners(auth.via)
       .then((list) => {
         if (!live) return;
-        const known = new Set(list.map((r) => r.name));
-        const keep = Array.from(watch).filter((r) => !known.has(r)).map((name) => ({ name, language: null, pushedAt: null, openPrs: 0, isPrivate: false }));
-        setRepos([...keep, ...list]);
-        if (!existing && auth.via === 'sample' && !watch.size) setWatch(new Set(list.map((r) => r.name)));
+        setOwners(list);
+        const firstOrg = list.find((o) => o.kind === 'org' && !o.error);
+        setOwnerKey(watch.size ? 'selected' : keyOfOwner(firstOrg || list[0]));
       })
-      .catch((e: Error) => live && setRepoError(e.message));
+      .catch((e: Error) => live && setOwnersError(e.message));
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, auth]);
+
+  // An owner's repositories load a page at a time, continuing in the background until all are in.
+  useEffect(() => {
+    if (!auth || !owners || ownerKey === 'selected' || !ownerKey) return;
+    const owner = owners.find((o) => keyOfOwner(o) === ownerKey);
+    if (!owner || owner.error || loading.current.has(ownerKey) || pages[ownerKey]) return;
+    loading.current.add(ownerKey);
+    const key = ownerKey;
+    (async () => {
+      const all: string[] = [];
+      const byPushed = (x: RepoChoice, y: RepoChoice) => (y.pushedAt || '').localeCompare(x.pushedAt || '');
+      setPages((p) => ({ ...p, [key]: { repos: [], next: null, total: owner.repos, loading: true } }));
+      // Pages load four at a time; the list fills in as they arrive.
+      const pageCount = Math.max(1, Math.ceil((owner.repos ?? 100) / 100));
+      let nextPage = 1;
+      let failed: string | undefined;
+      const worker = async () => {
+        while (nextPage <= pageCount && !failed) {
+          const n = nextPage++;
+          try {
+            const page = await api.repos(auth.via, owner, n);
+            if (page.error) failed = page.error;
+            all.push(...page.repos.map((r) => r.name));
+            setPages((p) => {
+              const cur = p[key] || { repos: [], next: null, total: owner.repos, loading: true };
+              return { ...p, [key]: { ...cur, repos: [...cur.repos, ...page.repos].sort(byPushed), error: failed } };
+            });
+          } catch (e) {
+            failed = (e as Error).message;
+          }
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      setPages((p) => ({ ...p, [key]: { ...(p[key] || { repos: [], next: null, total: null }), loading: false, error: failed } }));
+      // Exact open pull request counts, 50 repositories per request, four requests at a time.
+      const chunks: string[][] = [];
+      for (let i = 0; i < all.length; i += 50) chunks.push(all.slice(i, i + 50));
+      let nextChunk = 0;
+      const counter = async () => {
+        while (nextChunk < chunks.length) {
+          const counts = await api.openPrs(auth.via, chunks[nextChunk++]).catch(() => ({} as Record<string, number>));
+          setPages((p) => {
+            const cur = p[key];
+            if (!cur) return p;
+            return { ...p, [key]: { ...cur, repos: cur.repos.map((r) => (counts[r.name] !== undefined ? { ...r, openPrs: counts[r.name] } : r)) } };
+          });
+        }
+      };
+      await Promise.all([counter(), counter(), counter(), counter()]);
+      setPages((p) => (p[key] ? { ...p, [key]: { ...p[key], counted: true } } : p));
+      // Sample data starts with every repository picked.
+      if (auth.via === 'sample' && !existing) setWatch((w) => (w.size ? w : new Set(all)));
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownerKey, owners, auth]);
 
   const continueWithGitHub = async () => {
     setBusy(true);
@@ -161,10 +224,21 @@ export function Onboarding({ session, onDone, onDisconnected }: Props) {
     }
   };
 
+  // Everything loaded so far, by name, so the Selected view can show details.
+  const known = useMemo(() => {
+    const m = new Map<string, RepoChoice>();
+    for (const pg of Object.values(pages)) for (const r of pg.repos) m.set(r.name, r);
+    for (const r of extraRepos) if (!m.has(r.name)) m.set(r.name, r);
+    return m;
+  }, [pages, extraRepos]);
+  const current = ownerKey === 'selected' ? null : pages[ownerKey];
   const shown = useMemo(() => {
     const f = filter.trim().toLowerCase();
-    return (repos || []).filter((r) => !f || r.name.toLowerCase().includes(f));
-  }, [repos, filter]);
+    const list = ownerKey === 'selected'
+      ? Array.from(watch).sort().map((name) => known.get(name) || { name, language: null, pushedAt: null, openPrs: 0, isPrivate: false })
+      : current?.repos || [];
+    return list.filter((r) => !f || r.name.toLowerCase().includes(f));
+  }, [ownerKey, current, watch, known, filter]);
 
   const toggle = (name: string) => {
     const next = new Set(watch);
@@ -180,9 +254,10 @@ export function Onboarding({ session, onDone, onDisconnected }: Props) {
       return;
     }
     setRepoError('');
-    if (!(repos || []).some((r) => r.name === name)) setRepos([{ name, language: null, pushedAt: null, openPrs: 0, isPrivate: false }, ...(repos || [])]);
+    if (!known.has(name)) setExtraRepos([...extraRepos, { name, language: null, pushedAt: null, openPrs: 0, isPrivate: false }]);
     setWatch(new Set([...watch, name]));
     setExtra('');
+    setOwnerKey('selected');
   };
 
   const how = session.methods.env ? 'Uses the GITHUB_TOKEN set for the server.' : session.methods.gh ? 'Uses your GitHub CLI login on this machine.' : session.methods.device ? 'Opens GitHub’s device sign-in.' : 'Needs `gh auth login` on this machine, GITHUB_TOKEN for the server, or a token below.';
@@ -190,7 +265,7 @@ export function Onboarding({ session, onDone, onDisconnected }: Props) {
   const count = plural(watch.size, 'repository');
 
   return (
-    <div className="onboard">
+    <div className={`onboard${step === 2 ? ' wide' : ''}`}>
       <div className="steps" aria-label="Setup steps">
         {steps.map(([n, label]) => (
           <div key={n} className={`step${step === n ? ' cur' : ''}${step > n ? ' done' : ''}`} aria-current={step === n ? 'step' : undefined}>
@@ -206,7 +281,7 @@ export function Onboarding({ session, onDone, onDisconnected }: Props) {
             <div>
               <div className="eyebrow wide">Step 1 of 3</div>
               <h1>Connect GitHub</h1>
-              <p className="lead">Pulley watches your open pull requests and reads each repository&rsquo;s default branch to build the component globes. It keeps the dashboard current on its own once connected.</p>
+              <p className="lead">Pulleeyy watches your open pull requests and reads each repository&rsquo;s default branch to build the component globes. It keeps the dashboard current on its own once connected.</p>
             </div>
             <div className="perms">
               <div className="eyebrow">Access requested</div>
@@ -279,39 +354,81 @@ export function Onboarding({ session, onDone, onDisconnected }: Props) {
               <p className="lead">Pull requests from these repositories appear on the dashboard. Watching a service&rsquo;s neighbours lets a review show their globes when a change reaches them.</p>
             </div>
             <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <div className="note">{count} selected of {(repos || []).length.toLocaleString()}</div>
+              <div className="note">{count} selected</div>
               <div className="row" style={{ gap: 8 }}>
-                <button className="btn small" onClick={() => setWatch(new Set([...watch, ...shown.map((r) => r.name)]))}>Select all</button>
-                <button className="btn small" onClick={() => setWatch(new Set())}>Clear</button>
+                <button className="btn small" disabled={!shown.length} onClick={() => setWatch(new Set([...watch, ...shown.map((r) => r.name)]))}>Select all{filter ? ' matching' : ''}</button>
+                <button className="btn small" disabled={!watch.size} onClick={() => setWatch(new Set())}>Clear</button>
               </div>
             </div>
-            {(repos?.length ?? 0) > 8 && (
-              <input className="input" aria-label="Filter repositories" placeholder="Filter repositories" value={filter} onChange={(e) => setFilter(e.target.value)} />
+            {ownersError && <div className="error" role="alert">{ownersError}</div>}
+            {!owners && !ownersError && <div className="row" style={{ gap: 10, alignItems: 'center' }}><span className="spinner" /><span className="note">Loading your organizations&hellip;</span></div>}
+            {owners && (
+              <div className="picker">
+                <div className="owners" role="group" aria-label="Accounts and organizations">
+                  {watch.size > 0 && (
+                    <button className={`owner${ownerKey === 'selected' ? ' on' : ''}`} aria-pressed={ownerKey === 'selected'} onClick={() => setOwnerKey('selected')}>
+                      <span className="owner-avatar" aria-hidden="true">{'\u2713'}</span>
+                      <span className="owner-text"><span className="owner-name">Selected</span><span className="owner-meta">{count}</span></span>
+                    </button>
+                  )}
+                  {owners.map((o) => {
+                    const key = keyOfOwner(o);
+                    const picked = Array.from(watch).filter((r) => (o.kind === 'shared' ? !owners.some((x) => x.kind !== 'shared' && r.startsWith(`${x.login}/`)) && !r.startsWith(`${o.login}/`) : r.toLowerCase().startsWith(`${o.login.toLowerCase()}/`))).length;
+                    return (
+                      <button key={key} className={`owner${ownerKey === key ? ' on' : ''}`} aria-pressed={ownerKey === key} onClick={() => setOwnerKey(key)} title={o.error || undefined}>
+                        <span className="owner-avatar" aria-hidden="true">{o.login.slice(0, 1).toUpperCase()}</span>
+                        <span className="owner-text">
+                          <span className="owner-name">{o.kind === 'shared' ? 'Shared with you' : o.login}</span>
+                          <span className="owner-meta">{[o.kind === 'user' ? 'Your account' : o.kind === 'org' ? 'Organization' : null, o.error ? 'cannot list' : o.repos !== null ? plural(o.repos, 'repo') : null].filter(Boolean).join(DOT)}</span>
+                        </span>
+                        {picked > 0 && <span className="owner-count" aria-label={`${picked} selected`}>{picked}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="repos-pane">
+                  <input className="input" aria-label="Filter repositories" placeholder={ownerKey === 'selected' ? 'Filter selected repositories' : 'Filter repositories'} value={filter} onChange={(e) => setFilter(e.target.value)} />
+                  {(() => {
+                    const owner = owners.find((o) => keyOfOwner(o) === ownerKey);
+                    if (owner?.error) return <div className="error" role="alert">{owner.error}</div>;
+                    if (current?.error) return <div className="error" role="alert">{current.error}</div>;
+                    if (ownerKey === 'selected') return <div className="note">{plural(watch.size, 'repository')} selected across all owners.</div>;
+                    if (!current) return null;
+                    return (
+                      <div className="row note" style={{ alignItems: 'center', gap: 8 }} aria-live="polite">
+                        {current.loading && <span className="spinner" style={{ width: 14, height: 14 }} />}
+                        <span>{current.loading ? `Loaded ${current.repos.length.toLocaleString()} of ${(current.total ?? current.repos.length).toLocaleString()}\u2026` : `${plural(current.repos.length, 'repository')}${current.total && current.total > current.repos.length ? ` (${current.total - current.repos.length} archived hidden)` : ''}`}{filter ? `${DOT}${shown.length.toLocaleString()} match` : ''}</span>
+                      </div>
+                    );
+                  })()}
+                  <div className="repo-list">
+                    {shown.map((r) => {
+                      const on = watch.has(r.name);
+                      const counted = auth?.via === 'sample' || !!current?.counted || ownerKey === 'selected';
+                      const meta = [
+                        r.components !== undefined ? plural(r.components, 'component') : r.language,
+                        r.openPrs ? plural(r.openPrs, 'open pull request') : counted && ownerKey !== 'selected' ? 'no open pull requests' : null,
+                        r.pushedAt ? `pushed ${fmtAgo(r.pushedAt)}` : null,
+                        r.isPrivate ? 'private' : null,
+                      ].filter(Boolean).join(DOT);
+                      return (
+                        <label key={r.name} className={`repo-row${on ? ' on' : ''}`}>
+                          <input type="checkbox" checked={on} onChange={() => toggle(r.name)} />
+                          <span style={{ flex: '1 1 auto', minWidth: 0 }}>
+                            <span className="mono" style={{ display: 'block', fontWeight: 600, fontSize: 14, color: 'var(--text)', overflowWrap: 'anywhere' }}>{r.name}</span>
+                            <span className="note" style={{ display: 'block', fontSize: 12 }}>{meta}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                    {!shown.length && current && !current.loading && !current.error && <div className="note" style={{ padding: 8 }}>{filter ? 'No repositories match.' : 'No repositories here.'}</div>}
+                  </div>
+                </div>
+              </div>
             )}
-            {!repos && !repoError && <div className="row" style={{ gap: 10, alignItems: 'center' }}><span className="spinner" /><span className="note">Loading repositories&hellip;</span></div>}
-            <div className="repo-list">
-              {shown.slice(0, 300).map((r) => {
-                const on = watch.has(r.name);
-                const meta = [
-                  r.components !== undefined ? plural(r.components, 'component') : r.language,
-                  r.openPrs ? plural(r.openPrs, 'open pull request') : 'no open pull requests',
-                  r.pushedAt ? `pushed ${fmtAgo(r.pushedAt)}` : null,
-                  r.isPrivate ? 'private' : null,
-                ].filter(Boolean).join(DOT);
-                return (
-                  <label key={r.name} className={`repo-row${on ? ' on' : ''}`}>
-                    <input type="checkbox" checked={on} onChange={() => toggle(r.name)} />
-                    <span style={{ flex: '1 1 auto', minWidth: 0 }}>
-                      <span className="mono" style={{ display: 'block', fontWeight: 600, fontSize: 14, color: 'var(--text)', overflowWrap: 'anywhere' }}>{r.name}</span>
-                      <span className="note" style={{ display: 'block', fontSize: 12 }}>{meta}</span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
             {auth?.via !== 'sample' && (
               <div className="row" style={{ gap: 8 }}>
-                <input className="input mono" style={{ flex: '1 1 240px' }} aria-label="Add a repository by name" placeholder="owner/name" value={extra} onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addExtra()} />
+                <input className="input mono" style={{ flex: '1 1 240px' }} aria-label="Add a repository by name" placeholder="Or type any repository: owner/name" value={extra} onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addExtra()} />
                 <button className="btn" onClick={addExtra}>Add repository</button>
               </div>
             )}
@@ -366,7 +483,7 @@ export function Onboarding({ session, onDone, onDisconnected }: Props) {
           </>
         )}
       </div>
-      <p className="note" style={{ margin: 0 }}>Pulley runs on your machine. It keeps its settings{auth?.via === 'token' ? ' and your token' : ''} in {session.dataDir} and only talks to GitHub.</p>
+      <p className="note" style={{ margin: 0 }}>Pulleeyy runs on your machine. It keeps its settings{auth?.via === 'token' ? ' and your token' : ''} in {session.dataDir} and only talks to GitHub.</p>
     </div>
   );
 }

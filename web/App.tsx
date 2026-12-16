@@ -68,9 +68,9 @@ export function App() {
     <div className="app" style={cssVars(T, G) as React.CSSProperties}>
       <header className="topbar">
         <div className="topbar-in">
-          <button className="brand" onClick={() => { setTrail([]); go('#/'); }} aria-label="Pulley, back to the review queue">
+          <button className="brand" onClick={() => { setTrail([]); go('#/'); }} aria-label="Pulleeyy, back to the review queue">
             <span className="brand-dot" aria-hidden="true" />
-            <span>Pulley</span>
+            <span>Pulleeyy</span>
           </button>
           <button className="btn" style={{ padding: '0 14px 0 12px' }} aria-expanded={showAppearance} onClick={() => setShowAppearance(!showAppearance)}>
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 1.8a6.2 6.2 0 1 0 0 12.4h.9a1.5 1.5 0 0 0 1.1-2.5 1.5 1.5 0 0 1 1.1-2.5h1.3A2.1 2.1 0 0 0 14.5 7 6.2 6.2 0 0 0 8 1.8Z" /><circle cx="5" cy="7" r="0.9" fill="currentColor" /><circle cx="7.5" cy="4.6" r="0.9" fill="currentColor" /><circle cx="10.8" cy="5.2" r="0.9" fill="currentColor" /></svg>
@@ -111,7 +111,7 @@ export function App() {
 
       {view === 'boot' && (
         <div className="onboard" style={{ padding: '64px 32px', fontSize: 14, color: 'var(--muted)' }}>
-          {bootError ? <span className="error">Could not reach the Pulley server: {bootError}</span> : 'Starting Pulley…'}
+          {bootError ? <span className="error">Could not reach the Pulleeyy server: {bootError}</span> : 'Starting Pulleeyy…'}
         </div>
       )}
 

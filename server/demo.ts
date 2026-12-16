@@ -1,5 +1,5 @@
 // Sample data from the design: six small services, the contracts between them, and sixteen pull
-// requests. Used when the user picks "Explore with sample data" (or PULLEY_DEMO=1).
+// requests. Used when the user picks "Explore with sample data" (or PULLEEYY_DEMO=1).
 
 import type { ChangeKind, Dashboard, FileChange, GraphNode, Link, LinkedPr, PrSummary, Related, RelatedGraph, RepoChoice, ReviewData, Risk, Setup, Severity, SymbolChange, Via } from '../shared/types.js';
 import { dependentsOf, relatedFor } from './analysis/contracts.js';
