@@ -11,7 +11,7 @@ function headers(token: string, accept = 'application/vnd.github+json'): Record<
     Authorization: `Bearer ${token}`,
     Accept: accept,
     'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'pulley-local',
+    'User-Agent': 'pulleeyy-local',
   };
 }
 

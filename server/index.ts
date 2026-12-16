@@ -6,23 +6,24 @@ import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { AuthVia, Dashboard, ReviewJob, Risk, Session, Setup } from '../shared/types.js';
 import { deviceFlowAvailable, envToken, ghToken, pollDeviceFlow, startDeviceFlow, tokenFor, verifyToken } from './auth.js';
-import { config } from './config.js';
+import { config, env } from './config.js';
 import { SAMPLE_OWNER, SAMPLE_USER, sampleDashboard, sampleRepoChoices, sampleReview, sampleSyncNow } from './demo.js';
-import { listRepoChoices } from './prs.js';
+import { listOwnerRepos, listOwners, openPrCounts } from './repos.js';
 import { reviewJob } from './review.js';
 import { cleanSetup, clearSetup, clearStoredToken, loadRiskState, loadSetup, saveSetup, saveStoredToken, setRiskState } from './store.js';
 import { dashboard, resetSync, runSync, schedule } from './sync.js';
+import { pruneOldSnapshots } from './snapshot.js';
 
 const app = express();
 app.disable('x-powered-by');
 
 // The server can hold a GitHub token, so it only answers requests addressed to this machine
 // (this stops DNS-rebinding pages from reading the API through a browser) ...
-const allowedHosts = new Set(['localhost', '127.0.0.1', '[::1]', ...(process.env.PULLEY_ALLOWED_HOSTS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)]);
+const allowedHosts = new Set(['localhost', '127.0.0.1', '[::1]', ...(env('ALLOWED_HOSTS') || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)]);
 app.use((req: Request, res: Response, next: NextFunction) => {
   const host = (req.headers.host || '').replace(/:\d+$/, '').toLowerCase();
   if (!allowedHosts.has(host)) {
-    res.status(403).json({ error: `Host "${host}" is not allowed. Add it to PULLEY_ALLOWED_HOSTS to serve it.` });
+    res.status(403).json({ error: `Host "${host}" is not allowed. Add it to PULLEEYY_ALLOWED_HOSTS to serve it.` });
     return;
   }
   next();
@@ -151,19 +152,50 @@ app.post('/api/auth/disconnect', async (_req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/repos', async (req, res) => {
+app.get('/api/owners', async (req, res) => {
   const via = String(req.query.via || '') as AuthVia;
   if (via === 'sample') {
-    res.json(sampleRepoChoices());
+    res.json([{ login: SAMPLE_OWNER, kind: 'org', name: 'Acme (sample data)', repos: sampleRepoChoices().length }]);
     return;
   }
   const token = await tokenFor(via);
   if (!token) return send(res, 401, 'Connect GitHub first.');
   try {
-    res.json(await listRepoChoices(token));
+    res.json(await listOwners(token));
   } catch (e) {
     send(res, 502, (e as Error).message);
   }
+});
+
+app.get('/api/repos', async (req, res) => {
+  const via = String(req.query.via || '') as AuthVia;
+  const owner = String(req.query.owner || '');
+  const kind = String(req.query.kind || 'org') as 'user' | 'org' | 'shared';
+  const page = Math.max(1, Math.min(100, Number(req.query.page) || 1));
+  if (via === 'sample') {
+    res.json({ repos: sampleRepoChoices(), next: null, total: sampleRepoChoices().length });
+    return;
+  }
+  if (!NAME_RE.test(owner) || !['user', 'org', 'shared'].includes(kind)) return send(res, 400, 'Expected ?owner=&kind=user|org|shared');
+  const token = await tokenFor(via);
+  if (!token) return send(res, 401, 'Connect GitHub first.');
+  try {
+    res.json(await listOwnerRepos(token, owner, kind, page));
+  } catch (e) {
+    send(res, 502, (e as Error).message);
+  }
+});
+
+app.post('/api/open-prs', async (req, res) => {
+  const { via, repos } = (req.body || {}) as { via?: AuthVia; repos?: unknown };
+  if (!Array.isArray(repos) || repos.some((r) => typeof r !== 'string')) return send(res, 400, 'Expected { via, repos: string[] }');
+  if (via === 'sample') {
+    res.json(Object.fromEntries(sampleRepoChoices().map((r) => [r.name, r.openPrs])));
+    return;
+  }
+  const token = await tokenFor(via);
+  if (!token) return send(res, 401, 'Connect GitHub first.');
+  res.json(await openPrCounts(token, repos as string[]).catch(() => ({})));
 });
 
 app.put('/api/setup', async (req, res) => {
@@ -254,9 +286,11 @@ if (webDir) {
 
 app.listen(config.port, config.host, async () => {
   const where = `http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}`;
-  console.log(`[pulley] listening on ${where}${webDir ? '' : ' (API only: run `npm run build` for the UI, or use `npm run dev`)'}`);
-  console.log(`[pulley] data directory: ${config.dataDir}`);
-  if (config.forceDemo) console.log('[pulley] PULLEY_DEMO is set: serving sample data');
+  console.log(`[pulleeyy] listening on ${where}${webDir ? '' : ' (API only: run `npm run build` for the UI, or use `npm run dev`)'}`);
+  console.log(`[pulleeyy] data directory: ${config.dataDir}`);
+  if (config.forceDemo) console.log('[pulleeyy] PULLEEYY_DEMO is set: serving sample data');
+  const pruned = await pruneOldSnapshots();
+  if (pruned) console.log(`[pulleeyy] removed ${pruned} snapshot files from an older cache format`);
   const setup = await currentSetup();
   if (setup && setup.via !== 'sample') {
     schedule(setup);

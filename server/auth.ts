@@ -50,7 +50,7 @@ export async function tokenFor(via: AuthVia | null | undefined): Promise<string 
 export async function verifyToken(token: string): Promise<{ login: string } | { error: string }> {
   try {
     const res = await fetch(`${config.apiUrl}/user`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'pulley-local', 'X-GitHub-Api-Version': '2022-11-28' },
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'pulleeyy-local', 'X-GitHub-Api-Version': '2022-11-28' },
     });
     if (res.status === 401) return { error: 'GitHub did not accept that token.' };
     if (!res.ok) return { error: `GitHub returned ${res.status} when checking the token.` };

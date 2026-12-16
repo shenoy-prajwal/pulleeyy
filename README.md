@@ -1,12 +1,12 @@
-# Pulley
+# Pulleeyy
 
-Review your pull requests the UI way. Pulley runs on your machine, reads your GitHub pull requests, and draws each one as a **globe of components**: every file in the repository is a node, colour-graded by how much the PR changed it, linked to what it imports. Zoom in and changed components open into the **symbols** (methods, classes, config keys) that changed, with their diffs. Review comments become one-line **risks** pinned to the exact component and symbol they are about, the PR description's bullets become **footnotes** linked to what they describe, and other services the change reaches get **globes of their own**.
+Review your pull requests the UI way. Pulleeyy runs on your machine, reads your GitHub pull requests, and draws each one as a **globe of components**: every file in the repository is a node, colour-graded by how much the PR changed it, linked to what it imports. Zoom in and changed components open into the **symbols** (methods, classes, config keys) that changed, with their diffs. Review comments become one-line **risks** pinned to the exact component and symbol they are about, the PR description's bullets become **footnotes** linked to what they describe, and other services the change reaches get **globes of their own**.
 
-![Reviewing a pull request in Pulley](docs/screenshots/05-review.png)
+![Reviewing a pull request in Pulleeyy](docs/screenshots/05-review.png)
 
 - [Quick start](#quick-start)
 - [Connecting GitHub](#connecting-github)
-- [How to review a pull request with Pulley](#how-to-review-a-pull-request-with-pulley)
+- [How to review a pull request with Pulleeyy](#how-to-review-a-pull-request-with-pulleeyy)
 - [How it works](#how-it-works)
 - [Configuration](#configuration)
 - [Security and privacy](#security-and-privacy)
@@ -57,39 +57,39 @@ Settings, cached repository snapshots and a token pasted in the UI live in the `
 Click **Explore with sample data instead** on the first screen, or start it in sample mode. No GitHub access is needed and it shows six small services, their contracts and sixteen pull requests with review comments:
 
 ```bash
-PULLEY_DEMO=1 npm start
+PULLEEYY_DEMO=1 npm start
 ```
 
 ```bash
-PULLEY_DEMO=1 docker compose up --build
+PULLEEYY_DEMO=1 docker compose up --build
 ```
 
 ## Connecting GitHub
 
-Pulley is read-only: it never writes to GitHub. The first-run setup has three steps.
+Pulleeyy is read-only: it never writes to GitHub. The first-run setup has three steps.
 
 | 1. Connect | 2. Choose repositories | 3. Sync preferences |
 | --- | --- | --- |
 | ![Connect GitHub](docs/screenshots/01-connect.png) | ![Choose repositories](docs/screenshots/02-repositories.png) | ![Sync preferences](docs/screenshots/03-sync.png) |
 
-**1. Connect.** **Continue with GitHub** uses, in order: the `GITHUB_TOKEN` (or `GH_TOKEN`) the server was started with, then your GitHub CLI login on this machine, then GitHub's device sign-in if you set `GITHUB_CLIENT_ID` to an OAuth app with device flow enabled. **Use a personal access token instead** takes a token directly; Pulley checks it with GitHub and keeps it in its data folder (`~/.pulley` by default), readable only by you.
+**1. Connect.** **Continue with GitHub** uses, in order: the `GITHUB_TOKEN` (or `GH_TOKEN`) the server was started with, then your GitHub CLI login on this machine, then GitHub's device sign-in if you set `GITHUB_CLIENT_ID` to an OAuth app with device flow enabled. **Use a personal access token instead** takes a token directly; Pulleeyy checks it with GitHub and keeps it in its data folder (`~/.pulleeyy` by default), readable only by you.
 
-A fine-grained token needs read access to **Pull requests**, **Contents** and **Metadata** on the repositories you want to watch. A classic token needs `repo` (or `public_repo` for public repositories only). For organisations with SAML single sign-on, authorise the token for the organisation, or Pulley will tell you where to.
+A fine-grained token needs read access to **Pull requests**, **Contents** and **Metadata** on the repositories you want to watch. A classic token needs `repo` (or `public_repo` for public repositories only). For organisations with SAML single sign-on, authorise the token for the organisation, or Pulleeyy will tell you where to.
 
-**2. Choose repositories.** Pick the repositories whose pull requests should fill the dashboard. You can also type any `owner/name` you can read. Two switches:
+**2. Choose repositories.** The left column lists your account, every organization you belong to and repositories shared with you; the right column lists that owner's repositories, newest activity first, loading page by page (large organizations fill in as you browse). Filter by name, tick what you want to watch, and use **Selected** to review your picks across owners. You can also type any `owner/name` you can read. Organizations that need single sign-on or the `read:org` permission say so in place. Two switches:
 
 - **Discover cross-service links** reads each watched repository's default branch to find which services call which (see [How it works](#how-it-works)), and follows "Depends on owner/repo#123" references between pull requests.
 - **Summarize review comments into risks** turns each review thread into one severity-rated line pinned to its component and symbol.
 
 **3. Sync preferences.** How often to poll GitHub (every 1, 5 or 15 minutes, or manually), the default time window on the dashboard, and whether related-service globes show by default. Change any of it later from **Settings** on the dashboard.
 
-## How to review a pull request with Pulley
+## How to review a pull request with Pulleeyy
 
 ### 1. Pick a pull request from the queue
 
 ![The review queue](docs/screenshots/04-dashboard.png)
 
-The dashboard lists open pull requests in the repositories you watch. Filter by when they were last **updated** (today, this week, last week, this month, last month, all time, or the last *N* days) and by review **status**. The columns tell you where to start:
+The dashboard lists open pull requests in the repositories you watch. Narrow it by **repository** and **author** (your own PRs are listed first as "Me"), by when they were last **updated** (today, this week, last week, this month, last month, all time, or the last *N* days) and by review **status**. Every count and stat follows the filters, and they are kept while you open reviews and come back. The columns tell you where to start:
 
 - **Risks**: open review threads and the highest severity among them.
 - **Reach**: how many other watched repositories the change reaches through contracts, and how many linked pull requests it has. "This repo only" means nothing else is affected.
@@ -173,7 +173,7 @@ The chips toggle each globe; selecting a node in a related globe shows its detai
 ## How it works
 
 - **Pull requests** come from GitHub's GraphQL API: title, review decision, CI status, line counts, review threads and the PR description (for footnotes and linked PRs).
-- **The repository** is read once per commit as a tarball of the PR's merge base, streamed and cached under `DATA_DIR/snapshots`. Later reviews of the same base reuse it. Changed files are fetched at the PR's head.
+- **The base** of each repository is downloaded once, as a tarball of its default branch, when the dashboard first syncs (at start-up), and cached in memory and under `DATA_DIR/snapshots`. When new commits land, the cached copy is brought forward with GitHub's compare API, fetching only the changed files; a full download happens again only if the history cannot be followed. Every PR targeting that branch shares the same base, so opening a globe does not download the repository. The few files a PR changes are read at its head and at its merge base (for exact line numbers).
 - **Imports** are resolved for Java, Kotlin, Scala and Groovy (packages, wildcards, same-package references), TypeScript and JavaScript (relative paths, `index` files, `@/` aliases), Python (absolute and relative), Go (module paths), Ruby (`require_relative`) and Rust (`mod`, `use crate::`). Other files still appear as nodes.
 - **Symbols** come from a declaration scan of each changed file on both sides of the diff: classes and methods in brace languages, `def` and `class` in Python and Ruby, test blocks (`describe` / `it`), YAML and JSON keys, Markdown headings, TOML and INI sections, Dockerfile stages, SQL statements and Maven elements. Each changed line is assigned to the innermost declaration around it.
 - **Cross-service links** are found on each watched repository's default branch: JVM classes and Avro or Protobuf schemas imported from another repository, npm packages and Go modules published by one repository and imported by another, and URL paths in one repository that match HTTP routes served by another (Spring, Express, NestJS, FastAPI, Flask, Django, Go routers, OpenAPI specs).
@@ -182,7 +182,7 @@ The chips toggle each globe; selecting a node in a related globe shows its detai
 
 These are heuristics: they get most structure right without building the code, and they can miss an edge or mislabel a severity. The diff and the original comment are always one click away.
 
-Repositories with more than `PULLEY_MAX_NODES` files (3,000 by default) are trimmed for the globe, always keeping every changed file and its direct neighbours.
+Repositories with more than `PULLEEYY_MAX_NODES` files (3,000 by default) are trimmed for the globe, always keeping every changed file and its direct neighbours.
 
 ## Configuration
 
@@ -191,19 +191,19 @@ Set these in the environment, in a `.env` file next to `package.json`, or in `do
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `GITHUB_TOKEN` / `GH_TOKEN` | none | Token for **Continue with GitHub**. |
-| `PORT` | `3800` | Port to serve on. With Docker, set `PULLEY_PORT` to change the host port. |
+| `PORT` | `3800` | Port to serve on. With Docker, set `PULLEEYY_PORT` to change the host port. |
 | `HOST` | `127.0.0.1` | Interface to bind. The Docker image binds `0.0.0.0` inside the container and Compose publishes it on `127.0.0.1` only. |
-| `DATA_DIR` | `~/.pulley` | Settings, snapshot cache, local risk marks and a UI-entered token. |
+| `DATA_DIR` | `~/.pulleeyy` | Settings, snapshot cache, local risk marks and a UI-entered token. |
 | `GITHUB_API_URL` | `https://api.github.com` | GitHub Enterprise Server: `https://HOST/api/v3`. |
 | `GITHUB_CLIENT_ID` | none | OAuth app (device flow enabled) for GitHub sign-in without the CLI. |
-| `PULLEY_DEMO` | off | `1` serves the sample data only. |
-| `PULLEY_MAX_NODES` | `3000` | Most files drawn on one globe. |
-| `PULLEY_MAX_FILE_BYTES` | `524288` | Larger files are listed but not parsed. |
-| `PULLEY_ALLOWED_HOSTS` | none | Extra host names allowed to reach the server (comma-separated), if you put it behind a proxy. |
+| `PULLEEYY_DEMO` | off | `1` serves the sample data only. |
+| `PULLEEYY_MAX_NODES` | `3000` | Most files drawn on one globe. |
+| `PULLEEYY_MAX_FILE_BYTES` | `524288` | Larger files are listed but not parsed. |
+| `PULLEEYY_ALLOWED_HOSTS` | none | Extra host names allowed to reach the server (comma-separated), if you put it behind a proxy. |
 
 ## Security and privacy
 
-- Pulley only calls GitHub. Nothing is sent anywhere else.
+- Pulleeyy only calls GitHub. Nothing is sent anywhere else.
 - It is read-only on GitHub. Resolve and Reopen on risks are stored locally.
 - The server listens on `127.0.0.1` by default and refuses requests addressed to other host names, which blocks DNS-rebinding pages from reading it through your browser. Writes must be JSON, which other sites cannot send without a CORS preflight.
 - A token pasted in the UI is stored in `DATA_DIR/credentials.json` with owner-only permissions. **Settings → Disconnect** deletes it.

@@ -1,12 +1,12 @@
-// Background sync of the dashboard: open PRs in the watched repositories, and (when cross-service
-// discovery is on) each repository's default branch, the contract links between them, and how far
-// each PR reaches.
+// Background sync of the dashboard: open PRs in the watched repositories, the cached base of each
+// repository's default branch (downloaded once, then brought forward as commits land), and, when
+// cross-service discovery is on, the contract links between them and how far each PR reaches.
 
 import type { Dashboard, Link, PrSummary, Setup } from '../shared/types.js';
 import { tokenFor } from './auth.js';
 import { restPaged } from './github.js';
 import { defaultBranches, listPrs } from './prs.js';
-import { loadSnapshot, type Snapshot } from './snapshot.js';
+import { getBase, type Snapshot } from './snapshot.js';
 import { type RawImports, resolveImports } from './analysis/imports.js';
 import { dependentsOf, linkRepos, relatedFor, type RepoIndex } from './analysis/contracts.js';
 
@@ -63,13 +63,15 @@ export const getRepoInfo = (repo: string) => state.repoInfo.get(repo.toLowerCase
 
 export async function loadRepoInfo(token: string, repo: string, branch: string, sha: string, progress: (d: string) => void): Promise<RepoInfo> {
   const hit = state.repoInfo.get(repo.toLowerCase());
-  if (hit && hit.sha === sha) return hit;
-  const [owner, name] = repo.split('/');
-  const { snap } = await loadSnapshot(token, owner, name, sha, new Set(), progress);
+  if (hit && hit.sha === sha && hit.branch === branch) return hit;
+  const snap = await getBase(token, repo, branch, sha, progress);
+  if (hit && hit.snap === snap) return hit;
   const paths = new Set(snap.files.map((f) => f.path));
   const imports = new Map(Object.entries(snap.imports));
   const info: RepoInfo = { repo, branch, sha, snap, paths, imports, deps: resolveImports(imports, paths) };
   state.repoInfo.set(repo.toLowerCase(), info);
+  // Bound memory: keep the graphs of at most 16 repositories.
+  while (state.repoInfo.size > 16) state.repoInfo.delete(state.repoInfo.keys().next().value as string);
   return info;
 }
 
@@ -107,25 +109,33 @@ export async function runSync(setup: Setup): Promise<void> {
     const prevReach = new Map(state.prs.map((p) => [`${p.id}@${p.headSha}`, p.reach]));
     state.prs = prs.map((p) => ({ ...p, reach: prevReach.get(`${p.id}@${p.headSha}`) ?? null }));
 
-    if (setup.discover && setup.repos.length) {
-      const heads = await defaultBranches(token, setup.repos);
+    // Bases: every watched repository with open PRs (all of them when discovering links), two at a
+    // time. Each is downloaded once and afterwards only brought forward when its branch moves.
+    const withPrs = new Set(state.prs.map((p) => `${p.owner}/${p.repo}`.toLowerCase()));
+    const baseRepos = setup.repos.filter((r) => setup.discover || withPrs.has(r.toLowerCase()));
+    if (baseRepos.length) {
+      const heads = await defaultBranches(token, baseRepos);
       let n = 0;
-      for (const repo of setup.repos) {
-        n++;
+      await mapLimit(baseRepos, 2, async (repo) => {
         const head = heads.get(repo);
         if (!head) {
           state.errors.push(`Could not read the default branch of ${repo}.`);
-          continue;
+          return;
         }
-        state.step = `Reading ${repo} (${n} of ${setup.repos.length})`;
+        const label = () => `Reading ${repo} (${n} of ${baseRepos.length} bases ready)`;
+        state.step = label();
         try {
           await loadRepoInfo(token, repo, head.branch, head.sha, (d) => {
-            state.step = `Reading ${repo} (${n} of ${setup.repos.length}): ${d}`;
+            state.step = `${label()}: ${d}`;
           });
         } catch (e) {
           state.errors.push(`${repo}: ${(e as Error).message}`);
         }
-      }
+        n++;
+      });
+    }
+
+    if (setup.discover && setup.repos.length) {
       state.step = 'Mapping cross-service links';
       const indexes: RepoIndex[] = setup.repos
         .map((r) => getRepoInfo(r))

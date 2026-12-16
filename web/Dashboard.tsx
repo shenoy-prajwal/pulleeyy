@@ -9,6 +9,29 @@ import { DOT, INTERVALS, MINUS, WINDOW_LABELS, fmtAgo, fmtSince, inWindow, plura
 const STATUS_LABEL: Record<PrSummary['status'], string> = { needs: 'Needs review', changes: 'Changes requested', approved: 'Approved', draft: 'Draft' };
 const CI_LABEL: Record<PrSummary['ci'], string> = { pass: 'Passing', fail: 'Failing', pending: 'Running', none: 'No checks' };
 
+interface Filters {
+  timeFilter?: WindowId | 'custom';
+  customDays?: number;
+  filter?: 'all' | PrSummary['status'];
+  repo?: string;
+  author?: string;
+}
+const FILTERS_KEY = 'pulleeyy-dashboard-filters';
+function loadFilters(): Filters {
+  try {
+    return JSON.parse(sessionStorage.getItem(FILTERS_KEY) || '{}') as Filters;
+  } catch {
+    return {};
+  }
+}
+function saveFilters(f: Filters) {
+  try {
+    sessionStorage.setItem(FILTERS_KEY, JSON.stringify(f));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 export function shortRepo(full: string, multiOwner: boolean) {
   return multiOwner ? full : full.split('/')[1] || full;
 }
@@ -32,9 +55,16 @@ interface Props {
 export function Dashboard({ setup, theme: T, onOpen, onOpenRef, onSettings }: Props) {
   const [data, setData] = useState<DashData | null>(null);
   const [error, setError] = useState('');
-  const [timeFilter, setTimeFilter] = useState<WindowId | 'custom'>(setup.window);
-  const [customDays, setCustomDays] = useState(14);
-  const [filter, setFilter] = useState<'all' | PrSummary['status']>('all');
+  // Filters survive leaving for a review and coming back (kept for this browser tab).
+  const saved = loadFilters();
+  const [timeFilter, setTimeFilter] = useState<WindowId | 'custom'>(saved.timeFilter ?? setup.window);
+  const [customDays, setCustomDays] = useState(saved.customDays ?? 14);
+  const [filter, setFilter] = useState<'all' | PrSummary['status']>(saved.filter ?? 'all');
+  const [repoFilter, setRepoFilter] = useState<string>(saved.repo ?? 'all');
+  const [authorFilter, setAuthorFilter] = useState<string>(saved.author ?? 'all');
+  useEffect(() => {
+    saveFilters({ timeFilter, customDays, filter, repo: repoFilter, author: authorFilter });
+  }, [timeFilter, customDays, filter, repoFilter, authorFilter]);
   const [, setTick] = useState(0);
   const [openUrl, setOpenUrl] = useState('');
   const [openError, setOpenError] = useState('');
@@ -72,14 +102,35 @@ export function Dashboard({ setup, theme: T, onOpen, onOpenRef, onSettings }: Pr
   };
 
   const days = Math.max(1, Math.min(365, customDays || 1));
-  const prs = data?.prs || [];
+  const allPrs = data?.prs || [];
+  const repoOf = (p: PrSummary) => `${p.owner}/${p.repo}`;
+  const me = setup.user.replace(/^@/, '');
+  // Options come from every synced PR; counts respect the other filters (time and status).
+  const repoOptions = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of allPrs) m.set(repoOf(p), (m.get(repoOf(p)) || 0) + 1);
+    return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [allPrs]);
+  const authorOptions = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of allPrs) m.set(p.author, (m.get(p.author) || 0) + 1);
+    return Array.from(m.entries()).sort((a, b) => Number(b[0] === me) - Number(a[0] === me) || b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [allPrs, me]);
+  // A selection that is no longer in the data after a sync goes back to "all".
+  useEffect(() => {
+    if (!data) return;
+    if (repoFilter !== 'all' && !repoOptions.some(([r]) => r === repoFilter)) setRepoFilter('all');
+    if (authorFilter !== 'all' && !authorOptions.some(([a]) => a === authorFilter)) setAuthorFilter('all');
+  }, [data, repoOptions, authorOptions]); // eslint-disable-line react-hooks/exhaustive-deps
+  const prs = allPrs.filter((p) => (repoFilter === 'all' || repoOf(p) === repoFilter) && (authorFilter === 'all' || p.author === authorFilter));
+  const filtered = repoFilter !== 'all' || authorFilter !== 'all';
   const multiOwner = new Set(setup.repos.map((r) => r.split('/')[0].toLowerCase())).size > 1;
   const inTime = (p: PrSummary) => inWindow(p.updatedAt, timeFilter, days);
   const inStatus = (p: PrSummary) => filter === 'all' || p.status === filter;
   const prsT = prs.filter(inTime);
   const prsS = prs.filter(inStatus);
   const hasDraft = prs.some((p) => p.status === 'draft');
-  const rows = useMemo(() => prs.filter((p) => inTime(p) && inStatus(p)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [prs, timeFilter, days, filter]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = prs.filter((p) => inTime(p) && inStatus(p)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
   const highOpen = prsT.reduce((a, p) => a + (p.riskItems || []).filter((r) => !r.done && r.sev === 'high').length, 0);
   const stats: Array<[string, number, string?]> = [
@@ -159,6 +210,24 @@ export function Dashboard({ setup, theme: T, onOpen, onOpenRef, onSettings }: Pr
           </label>
         </div>
         <div className="row" style={{ alignItems: 'center', gap: 8 }}>
+          <span className="chip-label">Filter</span>
+          <label className="select-wrap">
+            <span className="sr-only">Repository</span>
+            <select className="select" value={repoFilter} onChange={(e) => setRepoFilter(e.target.value)} aria-label="Repository">
+              <option value="all">All repositories ({allPrs.length})</option>
+              {repoOptions.map(([r, n]) => <option key={r} value={r}>{shortRepo(r, multiOwner)} ({n})</option>)}
+            </select>
+          </label>
+          <label className="select-wrap">
+            <span className="sr-only">Author</span>
+            <select className="select" value={authorFilter} onChange={(e) => setAuthorFilter(e.target.value)} aria-label="Author">
+              <option value="all">All authors ({authorOptions.length})</option>
+              {authorOptions.map(([a, n]) => <option key={a} value={a}>{a === me ? `Me (${a})` : a} ({n})</option>)}
+            </select>
+          </label>
+          {filtered && <button className="btn small" onClick={() => { setRepoFilter('all'); setAuthorFilter('all'); }}>Clear filters</button>}
+        </div>
+        <div className="row" style={{ alignItems: 'center', gap: 8 }}>
           <span className="chip-label">Status</span>
           {statusChips.map(([id, label]) => (
             <button key={id} className={`chip${filter === id ? ' on' : ''}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>
@@ -228,13 +297,22 @@ export function Dashboard({ setup, theme: T, onOpen, onOpenRef, onSettings }: Pr
             </tbody>
           </table>
           {data && !rows.length && (
-            <div className="empty">{prs.length ? 'No pull requests were updated in this window. Try a wider window or another status.' : data.syncing ? 'Fetching pull requests…' : 'No open pull requests in the watched repositories.'}</div>
+            <div className="empty">
+              {prs.length
+                ? 'No pull requests were updated in this window. Try a wider window or another status.'
+                : filtered && allPrs.length
+                  ? 'No pull requests match these filters.'
+                  : data.syncing ? 'Fetching pull requests…' : 'No open pull requests in the watched repositories.'}
+              {filtered && <> <button className="link-btn" style={{ minHeight: 0, fontSize: 14 }} onClick={() => { setRepoFilter('all'); setAuthorFilter('all'); }}>Clear filters</button></>}
+            </div>
           )}
           {!data && <div className="empty">Loading pull requests&hellip;</div>}
         </div>
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
           <div className="foot">
-            Showing {plural(rows.length, 'pull request')} updated {windowLabel} across {plural(setup.repos.length, 'watched repository')}.
+            Showing {plural(rows.length, 'pull request')} updated {windowLabel}
+            {repoFilter !== 'all' ? ` in ${shortRepo(repoFilter, multiOwner)}` : ` across ${plural(setup.repos.length, 'watched repository')}`}
+            {authorFilter !== 'all' ? ` by ${authorFilter === me ? 'you' : authorFilter}` : ''}.
             {data?.sample ? ' Sample data: connect GitHub from Settings to review real pull requests.' : data && setup.discover ? ` ${plural(data.links, 'cross-service link')} found.` : ''}
           </div>
           {!data?.sample && (

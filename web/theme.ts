@@ -58,10 +58,10 @@ export function cssVars(t: Theme, g: Background): Record<string, string> {
   return out;
 }
 
-const KEY = 'pulley-appearance';
+const KEY = 'pulleeyy-appearance';
 export function loadAppearance(): { theme: string; bg: string } {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
+    const raw = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem('pulley-appearance') || '{}');
     return { theme: THEMES[raw.theme] ? raw.theme : 'light', bg: BACKGROUNDS[raw.bg] ? raw.bg : 'space' };
   } catch {
     return { theme: 'light', bg: 'space' };

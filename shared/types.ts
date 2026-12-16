@@ -115,6 +115,23 @@ export interface RepoChoice {
   components?: number;
 }
 
+export interface RepoOwner {
+  login: string;
+  /** user: the viewer's own repositories; org: an organization; shared: repositories others shared with the viewer. */
+  kind: 'user' | 'org' | 'shared';
+  name: string | null;
+  repos: number | null;
+  /** Why this owner's repositories cannot be listed (SSO, missing permission). */
+  error?: string;
+}
+
+export interface RepoPage {
+  repos: RepoChoice[];
+  next: string | null;
+  total: number | null;
+  error?: string;
+}
+
 export interface Dashboard {
   sample: boolean;
   user: string;

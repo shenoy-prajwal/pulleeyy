@@ -12,9 +12,26 @@ try {
   /* no .env */
 }
 
-function envInt(name: string, fallback: number): number {
-  const v = Number(process.env[name]);
+/** PULLEEYY_* settings; the PULLEY_* names from before the rename still work. */
+export function env(name: string): string | undefined {
+  return process.env[`PULLEEYY_${name}`] ?? process.env[`PULLEY_${name}`];
+}
+
+function envInt(value: string | undefined, fallback: number): number {
+  const v = Number(value);
   return Number.isFinite(v) && v > 0 ? v : fallback;
+}
+
+// Settings from before the rename lived in ~/.pulley: move them to ~/.pulleeyy once.
+function defaultDataDir(): string {
+  const next = path.join(os.homedir(), '.pulleeyy');
+  const old = path.join(os.homedir(), '.pulley');
+  try {
+    if (!fs.existsSync(next) && fs.existsSync(old)) fs.renameSync(old, next);
+  } catch {
+    /* keep going with the new folder */
+  }
+  return next;
 }
 
 const apiUrl = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, '');
@@ -24,14 +41,14 @@ const graphqlUrl = process.env.GITHUB_GRAPHQL_URL || (isDotCom ? 'https://api.gi
 const webHost = isDotCom ? 'github.com' : new URL(apiUrl).host;
 
 export const config = {
-  port: envInt('PORT', 3800),
+  port: envInt(process.env.PORT, 3800),
   host: process.env.HOST || '127.0.0.1',
-  dataDir: process.env.DATA_DIR || path.join(os.homedir(), '.pulley'),
+  dataDir: process.env.DATA_DIR || defaultDataDir(),
   apiUrl,
   graphqlUrl,
   webHost,
   webUrl: `https://${webHost}`,
-  forceDemo: /^(1|true|yes)$/i.test(process.env.PULLEY_DEMO || ''),
-  maxNodes: envInt('PULLEY_MAX_NODES', 3000),
-  maxFileBytes: envInt('PULLEY_MAX_FILE_BYTES', 512 * 1024),
+  forceDemo: /^(1|true|yes)$/i.test(env('DEMO') || ''),
+  maxNodes: envInt(env('MAX_NODES'), 3000),
+  maxFileBytes: envInt(env('MAX_FILE_BYTES'), 512 * 1024),
 };

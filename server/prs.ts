@@ -177,38 +177,6 @@ async function checkPullRequests(token: string, refs: Array<{ repo: string; numb
   return out;
 }
 
-const REPO_INFO = `
-query($after: String) {
-  viewer {
-    repositories(first: 100, after: $after, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: { field: PUSHED_AT, direction: DESC }) {
-      pageInfo { hasNextPage endCursor }
-      nodes { nameWithOwner isArchived isPrivate pushedAt primaryLanguage { name } pullRequests(states: OPEN) { totalCount } }
-    }
-  }
-}`;
-
-/** Repositories the viewer can watch, most recently pushed first. */
-export async function listRepoChoices(token: string, maxPages = 5) {
-  const out: Array<{ name: string; language: string | null; pushedAt: string | null; openPrs: number; isPrivate: boolean }> = [];
-  let after: string | null = null;
-  for (let page = 0; page < maxPages; page++) {
-    type Page = { viewer: { repositories: { pageInfo: { hasNextPage: boolean; endCursor: string }; nodes: Array<{ nameWithOwner: string; isArchived: boolean; isPrivate: boolean; pushedAt: string | null; primaryLanguage: { name: string } | null; pullRequests: { totalCount: number } }> } } };
-    const res: Awaited<ReturnType<typeof graphql<Page>>> = await graphql<Page>(token, REPO_INFO, { after });
-    const repos = res.data?.viewer.repositories;
-    if (!repos) {
-      if (res.errors.length) throw new Error(res.errors[0]);
-      break;
-    }
-    for (const n of repos.nodes) {
-      if (!n || n.isArchived) continue;
-      out.push({ name: n.nameWithOwner, language: n.primaryLanguage?.name ?? null, pushedAt: n.pushedAt, openPrs: n.pullRequests.totalCount, isPrivate: n.isPrivate });
-    }
-    if (!repos.pageInfo.hasNextPage) break;
-    after = repos.pageInfo.endCursor;
-  }
-  return out;
-}
-
 /** Default branch name and tip for each repository, in one query. */
 export async function defaultBranches(token: string, repos: string[]): Promise<Map<string, { branch: string; sha: string }>> {
   const out = new Map<string, { branch: string; sha: string }>();
