@@ -22,18 +22,6 @@ function envInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(v) && v > 0 ? v : fallback;
 }
 
-// Settings from before the rename lived in ~/.pulley: move them to ~/.pulleeyy once.
-function defaultDataDir(): string {
-  const next = path.join(os.homedir(), '.pulleeyy');
-  const old = path.join(os.homedir(), '.pulley');
-  try {
-    if (!fs.existsSync(next) && fs.existsSync(old)) fs.renameSync(old, next);
-  } catch {
-    /* keep going with the new folder */
-  }
-  return next;
-}
-
 const apiUrl = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, '');
 const isDotCom = /^https:\/\/api\.github\.com$/i.test(apiUrl);
 // GitHub Enterprise Server: https://HOST/api/v3 (REST) and https://HOST/api/graphql.
@@ -43,7 +31,7 @@ const webHost = isDotCom ? 'github.com' : new URL(apiUrl).host;
 export const config = {
   port: envInt(process.env.PORT, 3800),
   host: process.env.HOST || '127.0.0.1',
-  dataDir: process.env.DATA_DIR || defaultDataDir(),
+  dataDir: process.env.DATA_DIR || path.join(os.homedir(), '.pulleeyy'),
   apiUrl,
   graphqlUrl,
   webHost,
@@ -52,3 +40,21 @@ export const config = {
   maxNodes: envInt(env('MAX_NODES'), 3000),
   maxFileBytes: envInt(env('MAX_FILE_BYTES'), 512 * 1024),
 };
+
+/**
+ * Settings from before the rename lived in ~/.pulley: move them to ~/.pulleeyy once. Called by the
+ * server at start-up only, so importing this module (tests, scripts) never touches user data.
+ */
+export function migrateDataDir(): string | null {
+  if (process.env.DATA_DIR) return null;
+  const old = path.join(os.homedir(), '.pulley');
+  try {
+    if (!fs.existsSync(config.dataDir) && fs.existsSync(old)) {
+      fs.renameSync(old, config.dataDir);
+      return old;
+    }
+  } catch {
+    /* keep going with the new folder */
+  }
+  return null;
+}

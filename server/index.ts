@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { AuthVia, Dashboard, ReviewJob, Risk, Session, Setup } from '../shared/types.js';
 import { deviceFlowAvailable, envToken, ghToken, pollDeviceFlow, startDeviceFlow, tokenFor, verifyToken } from './auth.js';
-import { config, env } from './config.js';
+import { config, env, migrateDataDir } from './config.js';
 import { SAMPLE_OWNER, SAMPLE_USER, sampleDashboard, sampleRepoChoices, sampleReview, sampleSyncNow } from './demo.js';
 import { listOwnerRepos, listOwners, openPrCounts } from './repos.js';
 import { reviewJob } from './review.js';
@@ -14,6 +14,7 @@ import { cleanSetup, clearSetup, clearStoredToken, loadRiskState, loadSetup, sav
 import { dashboard, resetSync, runSync, schedule } from './sync.js';
 import { pruneOldSnapshots } from './snapshot.js';
 
+const movedFrom = migrateDataDir();
 const app = express();
 app.disable('x-powered-by');
 
@@ -287,7 +288,7 @@ if (webDir) {
 app.listen(config.port, config.host, async () => {
   const where = `http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}`;
   console.log(`[pulleeyy] listening on ${where}${webDir ? '' : ' (API only: run `npm run build` for the UI, or use `npm run dev`)'}`);
-  console.log(`[pulleeyy] data directory: ${config.dataDir}`);
+  console.log(`[pulleeyy] data directory: ${config.dataDir}${movedFrom ? ` (moved from ${movedFrom})` : ''}`);
   if (config.forceDemo) console.log('[pulleeyy] PULLEEYY_DEMO is set: serving sample data');
   const pruned = await pruneOldSnapshots();
   if (pruned) console.log(`[pulleeyy] removed ${pruned} snapshot files from an older cache format`);
