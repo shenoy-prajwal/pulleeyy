@@ -69,7 +69,7 @@ export async function clearStoredToken(): Promise<void> {
   await fs.rm(credFile(), { force: true });
 }
 
-// Resolve / reopen marks on review risks. Pulleeyy never writes to GitHub, so these stay on this machine.
+// Resolve / reopen marks on review risks. pulleeyy never writes to GitHub, so these stay on this machine.
 const riskFile = () => path.join(config.dataDir, 'risk-state.json');
 let riskCache: Record<string, boolean> | null = null;
 

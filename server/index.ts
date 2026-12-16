@@ -273,10 +273,12 @@ app.use('/api', (_req, res) => {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webDir = [path.resolve(here, '../../web'), path.resolve(process.cwd(), 'dist/web')].find((d) => fs.existsSync(path.join(d, 'index.html')));
 if (webDir) {
-  // Hashed assets can be cached for good; index.html must always be revalidated after an upgrade.
+  // Hashed build assets can be cached for good; everything else (index.html, the favicon)
+  // must be revalidated so an upgrade shows up.
+  const hashed = path.join(webDir, 'assets') + path.sep;
   app.use(express.static(webDir, {
     index: 'index.html',
-    setHeaders: (res, file) => res.setHeader('Cache-Control', file.endsWith('.html') ? 'no-cache' : 'public, max-age=31536000, immutable'),
+    setHeaders: (res, file) => res.setHeader('Cache-Control', file.startsWith(hashed) ? 'public, max-age=31536000, immutable' : 'no-cache'),
   }));
   app.use((req, res, next) => {
     if (req.method !== 'GET') return next();

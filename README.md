@@ -1,15 +1,20 @@
-# Pulleeyy
+<p align="center"><img src="docs/brand/mark.svg" width="88" height="88" alt=""></p>
 
-Review your pull requests the UI way. Pulleeyy runs on your machine, reads your GitHub pull requests, and draws each one as a **globe of components**: every file in the repository is a node, colour-graded by how much the PR changed it, linked to what it imports. Zoom in and changed components open into the **symbols** (methods, classes, config keys) that changed, with their diffs. Review comments become one-line **risks** pinned to the exact component and symbol they are about, the PR description's bullets become **footnotes** linked to what they describe, and other services the change reaches get **globes of their own**.
+<h1 align="center">pulleeyy</h1>
 
-![Reviewing a pull request in Pulleeyy](docs/screenshots/05-review.png)
+<p align="center">An eye on every pull request.</p>
+
+Review your pull requests the UI way. pulleeyy runs on your machine, reads your GitHub pull requests, and draws each one as a **globe of components**: every file in the repository is a node, colour-graded by how much the PR changed it, linked to what it imports. Zoom in and changed components open into the **symbols** (methods, classes, config keys) that changed, with their diffs. Review comments become one-line **risks** pinned to the exact component and symbol they are about, the PR description's bullets become **footnotes** linked to what they describe, and other services the change reaches get **globes of their own**.
+
+![Reviewing a pull request in pulleeyy](docs/screenshots/05-review.png)
 
 - [Quick start](#quick-start)
 - [Connecting GitHub](#connecting-github)
-- [How to review a pull request with Pulleeyy](#how-to-review-a-pull-request-with-pulleeyy)
+- [How to review a pull request with pulleeyy](#how-to-review-a-pull-request-with-pulleeyy)
 - [How it works](#how-it-works)
 - [Configuration](#configuration)
 - [Security and privacy](#security-and-privacy)
+- [Brand](#brand)
 - [Development](#development)
 
 ## Quick start
@@ -66,15 +71,15 @@ PULLEEYY_DEMO=1 docker compose up --build
 
 ## Connecting GitHub
 
-Pulleeyy is read-only: it never writes to GitHub. The first-run setup has three steps.
+pulleeyy is read-only: it never writes to GitHub. The first-run setup has three steps.
 
 | 1. Connect | 2. Choose repositories | 3. Sync preferences |
 | --- | --- | --- |
 | ![Connect GitHub](docs/screenshots/01-connect.png) | ![Choose repositories](docs/screenshots/02-repositories.png) | ![Sync preferences](docs/screenshots/03-sync.png) |
 
-**1. Connect.** **Continue with GitHub** uses, in order: the `GITHUB_TOKEN` (or `GH_TOKEN`) the server was started with, then your GitHub CLI login on this machine, then GitHub's device sign-in if you set `GITHUB_CLIENT_ID` to an OAuth app with device flow enabled. **Use a personal access token instead** takes a token directly; Pulleeyy checks it with GitHub and keeps it in its data folder (`~/.pulleeyy` by default), readable only by you.
+**1. Connect.** **Continue with GitHub** uses, in order: the `GITHUB_TOKEN` (or `GH_TOKEN`) the server was started with, then your GitHub CLI login on this machine, then GitHub's device sign-in if you set `GITHUB_CLIENT_ID` to an OAuth app with device flow enabled. **Use a personal access token instead** takes a token directly; pulleeyy checks it with GitHub and keeps it in its data folder (`~/.pulleeyy` by default), readable only by you.
 
-A fine-grained token needs read access to **Pull requests**, **Contents** and **Metadata** on the repositories you want to watch. A classic token needs `repo` (or `public_repo` for public repositories only). For organisations with SAML single sign-on, authorise the token for the organisation, or Pulleeyy will tell you where to.
+A fine-grained token needs read access to **Pull requests**, **Contents** and **Metadata** on the repositories you want to watch. A classic token needs `repo` (or `public_repo` for public repositories only). For organisations with SAML single sign-on, authorise the token for the organisation, or pulleeyy will tell you where to.
 
 **2. Choose repositories.** The left column lists your account, every organization you belong to and repositories shared with you; the right column lists that owner's repositories, newest activity first, loading page by page (large organizations fill in as you browse). Filter by name, tick what you want to watch, and use **Selected** to review your picks across owners. You can also type any `owner/name` you can read. Organizations that need single sign-on or the `read:org` permission say so in place. Two switches:
 
@@ -83,7 +88,7 @@ A fine-grained token needs read access to **Pull requests**, **Contents** and **
 
 **3. Sync preferences.** How often to poll GitHub (every 1, 5 or 15 minutes, or manually), the default time window on the dashboard, and whether related-service globes show by default. Change any of it later from **Settings** on the dashboard.
 
-## How to review a pull request with Pulleeyy
+## How to review a pull request with pulleeyy
 
 ### 1. Pick a pull request from the queue
 
@@ -204,11 +209,15 @@ Set these in the environment, in a `.env` file next to `package.json`, or in `do
 
 ## Security and privacy
 
-- Pulleeyy only calls GitHub. Nothing is sent anywhere else.
+- pulleeyy only calls GitHub. Nothing is sent anywhere else.
 - It is read-only on GitHub. Resolve and Reopen on risks are stored locally.
 - The server listens on `127.0.0.1` by default and refuses requests addressed to other host names, which blocks DNS-rebinding pages from reading it through your browser. Writes must be JSON, which other sites cannot send without a CORS preflight.
 - A token pasted in the UI is stored in `DATA_DIR/credentials.json` with owner-only permissions. **Settings → Disconnect** deletes it.
 - Do not expose the port to a network: anyone who can reach it can read what your token can read.
+
+## Brand
+
+The name is always **pulleeyy**: lowercase, one word. The mark, its small and monochrome versions, and the app icon are in [`docs/brand`](docs/brand), with the rules for using them.
 
 ## Development
 
