@@ -186,3 +186,6 @@ aside.side { flex: 1 1 380px; min-width: 300px; display: flex; flex-direction: c
 .select-wrap { position: relative; display: inline-flex; }
 .select { appearance: none; -webkit-appearance: none; min-height: 44px; max-width: 320px; padding: 0 36px 0 14px; border-radius: 999px; border: 1px solid var(--bd2); background: var(--card); color: var(--text); font: 500 14px Inter, sans-serif; cursor: pointer; text-overflow: ellipsis; }
 .select-wrap::after { content: ''; position: absolute; right: 15px; top: 50%; width: 7px; height: 7px; border-right: 1.6px solid var(--muted); border-bottom: 1.6px solid var(--muted); transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+/* Items in height-capped scrolling lists keep their own height (the list scrolls instead);
+   without this, cards with overflow: hidden shrink to slivers once the list is full. */
+.hunks > *, .clist > *, .repo-list > *, .owners > *, .risk, .rel-hits > * { flex-shrink: 0; }
