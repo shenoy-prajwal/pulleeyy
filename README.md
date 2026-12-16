@@ -114,7 +114,8 @@ Every node is a component (a file) of the repository at the PR's merge base, lai
 
 - **Drag in any direction** to rotate it freely, like a trackball. **Pinch** (trackpad or touch) or **scroll** to zoom; the zoom follows your fingers. **Pause rotation** holds it still; **Reset view** puts it back.
 - **All components / Changes + dependents / Changes only** trims the globe. *Changes + dependents* is the best place to start on a large repository: it shows what changed and what depends on it.
-- The **Changed components** list on the right is sorted by risk, then by size. Selecting one turns the globe to face it.
+- The **Changed components** list on the right is sorted by risk, then by size.
+- **Click a component to focus on it.** Everything else collapses and fades into a blurred background; only that component, what it imports and what uses it stay sharp and labelled, and the globe turns it to face you. Click empty space, the component again, or **Clear selection** to see everything. In dense repositories, labels that would overlap are left out (hover any node for its name).
 
 ### 3. Zoom between layers, components and symbols
 

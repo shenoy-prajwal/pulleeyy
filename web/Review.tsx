@@ -333,58 +333,66 @@ function ReviewReady({ data, theme: T, bg: G, relatedDefault, summarize, onOpenL
     }
     // Very large graphs: keep the edges that matter for the review.
     if (edges.length > 2500) edges = edges.filter((e) => e.color !== G.edge);
-    return { nodes, edges, frontLabels: N <= 60 };
-  }, [mode, vis, data.layers, ch, byId, info, provider, impacted, sel, selSym, expanded, G, riskIdx, showBadges, activeNote, compFn]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Focus: the selected component, what it imports and what uses it. Everything else fades back.
+    let focus: Set<number> | null = null;
+    if (sel && !sel.repo && idx.has(sel.id)) {
+      focus = new Set([idx.get(sel.id)!]);
+      for (const d of byId.get(sel.id)?.deps || []) if (idx.has(d)) focus.add(idx.get(d)!);
+      for (const u of usedBy.get(sel.id) || []) if (idx.has(u)) focus.add(idx.get(u)!);
+    }
+    return { nodes, edges, frontLabels: N <= 60, focus };
+  }, [mode, vis, data.layers, ch, byId, usedBy, info, provider, impacted, sel, selSym, expanded, G, riskIdx, showBadges, activeNote, compFn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const satCount = scene.nodes.reduce((a, n) => a + (n.sats?.length || 0), 0);
 
   // ---------- Selection ----------
-  const pickMain = useCallback((key: string, sat?: string) => {
+  /** Turns the main globe so a component faces the reader, and holds it there. */
+  const turnTo = (id: string) => {
+    const i = vis.findIndex((n) => n.id === id);
+    if (i < 0 || mode === 'layers') return;
+    const N = vis.length;
+    const y = N === 1 ? 0 : 1 - (2 * (i + 0.5)) / N;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = i * 2.399963;
+    faceFront(mainRot, [Math.cos(th) * r, y, Math.sin(th) * r]);
+    setAuto(false);
+  };
+
+  const clearSelection = useCallback(() => {
+    setSel(null);
+    setSelSym(null);
+    setExpanded(new Set());
+  }, []);
+
+  /**
+   * One selection at a time: picking a component collapses every other one, clears any footnote
+   * highlight, opens its symbols if it changed, and turns it to face the reader. Picking it again
+   * (or empty space) clears the selection.
+   */
+  const select = (key: string, sat?: string, turn = true) => {
+    const changed = !!ch[key];
+    const already = !!sel && !sel.repo && sel.id === key;
+    if (already && !sat) {
+      clearSelection();
+      return;
+    }
+    setSel({ repo: null, id: key });
+    setSelSym(sat ? (already && selSym === sat ? null : sat) : null);
+    setExpanded(changed ? new Set([key]) : new Set());
+    setFnActive(null);
+    if (!already && turn) turnTo(key);
+  };
+
+  const pickMain = (key: string, sat?: string) => {
     if (key.startsWith('layer:')) {
       setZoom(1);
       return;
     }
-    const changed = !!ch[key];
-    if (sat) {
-      setExpanded((e) => new Set([...e, key]));
-      setSel({ repo: null, id: key });
-      setSelSym((s) => (sel && !sel.repo && sel.id === key && s === sat ? null : sat));
-      return;
-    }
-    if (sel && !sel.repo && sel.id === key) {
-      setSel(null);
-      setSelSym(null);
-      setExpanded((e) => {
-        const n = new Set(e);
-        n.delete(key);
-        return n;
-      });
-    } else {
-      setSel({ repo: null, id: key });
-      setSelSym(null);
-      if (changed) setExpanded((e) => new Set([...e, key]));
-    }
-  }, [ch, sel]);
-
-  /** From the list: select it and turn the globe so it faces the reader. */
-  const pickFromList = (id: string) => {
-    if (sel && !sel.repo && sel.id === id) {
-      pickMain(id);
-      return;
-    }
-    pickMain(id);
-    const i = vis.findIndex((n) => n.id === id);
-    if (i >= 0 && mode !== 'layers') {
-      const N = vis.length;
-      const y = N === 1 ? 0 : 1 - (2 * (i + 0.5)) / N;
-      const r = Math.sqrt(Math.max(0, 1 - y * y));
-      const th = i * 2.399963;
-      const x = Math.cos(th) * r;
-      const z = Math.sin(th) * r;
-      faceFront(mainRot, [x, y, z]);
-      setAuto(false);
-    }
+    select(key, sat);
   };
+
+  /** From a list: the same as picking it on the globe. */
+  const pickFromList = (id: string) => select(id);
 
   const relatedRepos = data.related;
   const relByRepo = new Map(relatedRepos.map((r) => [r.repo, r]));
@@ -484,7 +492,9 @@ function ReviewReady({ data, theme: T, bg: G, relatedDefault, summarize, onOpenL
   const baseLine = `Base: ${data.snapshot.sample ? `${data.snapshot.ref} (sample snapshot)` : `${data.snapshot.ref} @ ${data.snapshot.sha.slice(0, 7)}`}${DOT}${
     mode === 'layers' ? `${scene.nodes.length} layers, ${vis.length} components` : `showing ${vis.length} of ${data.nodes.length} components${satCount ? `, ${satCount} symbols` : ''}`
   }${data.snapshot.totalFiles > data.snapshot.shownFiles ? ` (repository has ${data.snapshot.totalFiles.toLocaleString()} files)` : ''}`;
-  const hint = mode === 'layers' ? 'Zoomed out to layers. Select a layer or zoom in for components.' : mode === 'symbols' ? 'Symbol level: every changed component is expanded. Pinch or scroll to zoom.' : summarize && prRisks.some((r) => !r.done) ? 'Drag in any direction to rotate freely. Pinch or scroll to zoom. Select a badged node to read its risks.' : 'Drag in any direction to rotate freely. Pinch or scroll to zoom. Select a changed component to expand it.';
+  const hint = sel && !sel.repo && mode !== 'layers'
+    ? `Showing ${byId.get(sel.id)?.name || 'the selection'}, what it imports and what uses it. Click empty space to see everything again.`
+    : mode === 'layers' ? 'Zoomed out to layers. Select a layer or zoom in for components.' : mode === 'symbols' ? 'Symbol level: every changed component is expanded. Pinch or scroll to zoom.' : summarize && prRisks.some((r) => !r.done) ? 'Drag in any direction to rotate freely. Pinch or scroll to zoom. Select a badged node to read its risks.' : 'Drag in any direction to rotate freely. Pinch or scroll to zoom. Select a changed component to expand it.';
   const [sbg, sfg] = T.status[pr.status];
   const [cdot, cfg] = T.ci[pr.ci];
   const prBadge = riskBadge(prRisks);
@@ -570,9 +580,10 @@ function ReviewReady({ data, theme: T, bg: G, relatedDefault, summarize, onOpenL
               <button className="gbtn" onClick={() => setAuto(!auto)}>{auto ? 'Pause rotation' : 'Auto-rotate'}</button>
               <button className="gbtn" onClick={() => { resetRotation(); setZoom(1); setExpanded(new Set()); setSelSym(null); setFnActive(null); }}>Reset view</button>
               {summarize && <button className="gbtn" onClick={() => setBadges(!badges)}>{badges ? 'Hide risk badges' : 'Show risk badges'}</button>}
+              {sel && <button className="gbtn" onClick={clearSelection} style={{ borderColor: G.labelHi }}>Clear selection</button>}
             </div>
           </div>
-          <Globe scene={scene} bg={G} designSize={640} radius={250} zoom={zoom} onZoom={setZoom} onPick={pickMain} hint={hint} rotation={mainRot}
+          <Globe scene={scene} bg={G} designSize={640} radius={250} zoom={zoom} onZoom={setZoom} onPick={pickMain} onBackground={sel && !sel.repo ? clearSelection : undefined} hint={hint} rotation={mainRot}
             label={`Globe of ${vis.length} components in ${repoFull}; ${list.length} changed. Use the Changed components list to select one.`} />
           <div className="legend">
             <b>Lines changed</b>
@@ -783,7 +794,7 @@ function ReviewReady({ data, theme: T, bg: G, relatedDefault, summarize, onOpenL
                     )}
                     <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                       <span style={{ fontSize: 12, color: note.fg }}>{note.text}</span>
-                      {f.comps.length > 0 && <button className="mini-btn" onClick={() => setFnActive(on ? null : f.n)}>{on ? 'Clear highlight' : 'Highlight on globe'}</button>}
+                      {f.comps.length > 0 && <button className="mini-btn" onClick={() => { if (!on) clearSelection(); setFnActive(on ? null : f.n); }}>{on ? 'Clear highlight' : 'Highlight on globe'}</button>}
                     </div>
                   </div>
                 </div>
@@ -833,7 +844,8 @@ function ReviewReady({ data, theme: T, bg: G, relatedDefault, summarize, onOpenL
           <div className="rel-grid">
             {relShown.map((r) => (
               <RelatedGlobe key={r.repo} r={r} G={G} T={T} short={short} showBadges={showBadges} mark={mark} repoFull={repoFull} mainName={(id) => byId.get(id)?.name || id} sel={sel}
-                onPick={(id) => { setSel(sel && sel.repo === r.repo && sel.id === id ? null : { repo: r.repo, id }); setSelSym(null); }}
+                onPick={(id) => { setSel(sel && sel.repo === r.repo && sel.id === id ? null : { repo: r.repo, id }); setSelSym(null); setExpanded(new Set()); setFnActive(null); }}
+                onClear={clearSelection}
                 onOpenLinked={onOpenLinked} />
             ))}
           </div>
@@ -843,9 +855,9 @@ function ReviewReady({ data, theme: T, bg: G, relatedDefault, summarize, onOpenL
   );
 }
 
-function RelatedGlobe({ r, G, T, short, repoFull, mainName, sel, onPick, onOpenLinked, showBadges, mark }: {
+function RelatedGlobe({ r, G, T, short, repoFull, mainName, sel, onPick, onClear, onOpenLinked, showBadges, mark }: {
   r: RelatedGraph; G: Background; T: Theme; short: (s: string) => string; repoFull: string; mainName: (id: string) => string; sel: Sel;
-  showBadges: boolean; mark: (r: Risk) => Risk;
+  showBadges: boolean; mark: (r: Risk) => Risk; onClear: () => void;
   onPick: (id: string) => void; onOpenLinked: (lp: LinkedPr) => void;
 }) {
   const hits = useMemo(() => new Map(r.hits.map((h) => [h.comp, h])), [r]);
@@ -888,7 +900,15 @@ function RelatedGlobe({ r, G, T, short, repoFull, mainName, sel, onPick, onOpenL
       edges.push({ a: idx.get(n.id)!, b, w: touch ? 2 : hot ? 1.5 : 1, color: touch ? G.labelHi : hot ? CROSS : G.edge, op: touch ? 0.95 : hot ? 0.6 : 0.3 });
     }
     if (edges.length > 1500) edges = edges.filter((e) => e.color !== G.edge);
-    return { nodes, edges, frontLabels: N <= 40 };
+    let focus: Set<number> | null = null;
+    if (sel && sel.repo === r.repo && idx.has(sel.id)) {
+      focus = new Set([idx.get(sel.id)!]);
+      for (const n of r.nodes) {
+        if (n.id === sel.id) for (const d of n.deps) if (idx.has(d)) focus.add(idx.get(d)!);
+        if (n.deps.includes(sel.id)) focus.add(idx.get(n.id)!);
+      }
+    }
+    return { nodes, edges, frontLabels: N <= 40, focus };
   }, [r, hits, imp, lpCh, sel, G, lpRisk, showBadges]);
 
   const vias = Array.from(new Set(r.hits.map((h) => h.via)));
@@ -911,7 +931,7 @@ function RelatedGlobe({ r, G, T, short, repoFull, mainName, sel, onPick, onOpenL
         <span className="rel-badge" style={{ background: linkedOnly ? G.linkBg : r.dirs.down ? G.downBg : G.upBg, color: linkedOnly ? G.linkFg : r.dirs.down ? G.downFg : G.upFg }}>{dir}</span>
       </div>
       {r.nodes.length ? (
-        <Globe scene={scene} bg={G} designSize={400} radius={150} onPick={onPick} hint="Drag to rotate" rotation={relRot} label={`Globe of ${r.nodes.length} components in ${r.repo}`} />
+        <Globe scene={scene} bg={G} designSize={400} radius={150} onPick={onPick} onBackground={sel && sel.repo === r.repo ? onClear : undefined} hint="Drag to rotate" rotation={relRot} label={`Globe of ${r.nodes.length} components in ${r.repo}`} />
       ) : (
         <div className="rel-sub" style={{ padding: '12px 0' }}>This repository&rsquo;s snapshot could not be read, so only its links are listed.</div>
       )}

@@ -62,6 +62,8 @@ export interface Scene {
   edges: GEdge[];
   /** Label unlit nodes on the near side (small graphs only). */
   frontLabels: boolean;
+  /** Indexes of the nodes in focus (a selection and its neighbours); the rest fade into the background. */
+  focus?: Set<number> | null;
 }
 
 interface Props {
@@ -75,6 +77,8 @@ interface Props {
   /** Called (throttled) while a gesture changes the zoom, and once when it settles. */
   onZoom?: (z: number) => void;
   onPick?: (key: string, sat?: string) => void;
+  /** A tap on the globe that hits no node (used to clear the selection). */
+  onBackground?: () => void;
   hint?: string;
   label: string;
   rotation: Rotation;
@@ -83,7 +87,7 @@ interface Props {
 export const clampZ = (z: number) => Math.max(0.5, Math.min(3, z));
 const ALPHA_STEPS = 20;
 
-export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick, hint, label, rotation }: Props) {
+export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick, onBackground, hint, label, rotation }: Props) {
   const rot = rotation;
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -92,6 +96,8 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
   const hover = useRef<{ key: string; sat?: string } | null>(null);
   const dirty = useRef(true);
   const last = useRef('');
+  const offscreen = useRef<HTMLCanvasElement | null>(null);
+  const widths = useRef(new Map<string, number>());
   const sceneRef = useRef(scene);
   sceneRef.current = scene;
   const bgRef = useRef(bg);
@@ -100,6 +106,8 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
   onZoomRef.current = onZoom;
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
+  const onBackgroundRef = useRef(onBackground);
+  onBackgroundRef.current = onBackground;
 
   // ---------- zoom ----------
   const live = useRef(zoom); // what is drawn
@@ -278,37 +286,11 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
         D[i] = (M[6] * ux + M[7] * uy + M[8] * uz + 1) / 2;
       }
 
-      // Edges, batched by colour, width and (quantised) opacity: a handful of strokes in all.
-      const edgeBuckets = new Map<string, { color: string; w: number; a: number; list: number[] }>();
-      for (let k = 0; k < sc.edges.length; k++) {
-        const e = sc.edges[k];
-        const a = Math.round(e.op * (0.2 + 0.8 * Math.min(D[e.a], D[e.b])) * ALPHA_STEPS) / ALPHA_STEPS;
-        if (a <= 0) continue;
-        const key = `${e.color}|${e.w}|${a}`;
-        let b = edgeBuckets.get(key);
-        if (!b) {
-          b = { color: e.color, w: e.w, a, list: [] };
-          edgeBuckets.set(key, b);
-        }
-        b.list.push(k);
-      }
-      for (const b of edgeBuckets.values()) {
-        ctx.globalAlpha = b.a;
-        ctx.strokeStyle = b.color;
-        ctx.lineWidth = b.w;
-        ctx.beginPath();
-        for (const k of b.list) {
-          const e = sc.edges[k];
-          ctx.moveTo(X[e.a], Y[e.a]);
-          ctx.lineTo(X[e.b], Y[e.b]);
-        }
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-
       const hov = hover.current;
       const hitList: typeof hits.current = [];
       const sizeOf = (i: number) => sc.nodes[i].base * (0.8 + 0.4 * D[i]);
+      const focus = sc.focus && sc.focus.size ? sc.focus : null;
+      const inFocus = (i: number) => !focus || focus.has(i);
       const opOf = (n: GNode, d: number) => {
         if (n.emph || n.selected) return 1;
         const o = n.labelAlways ? 0.6 + 0.4 * d : n.lit ? 0.6 + 0.4 * d : 0.35 + 0.5 * d;
@@ -319,6 +301,62 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
         const o = n.labelAlways ? 1 : n.lit ? 0.6 + 0.4 * d : sc.frontLabels && d > 0.6 ? 0.75 * d : 0;
         return o * (n.dim ?? 1);
       };
+      const prep = (c: CanvasRenderingContext2D) => {
+        c.setTransform(scale, 0, 0, scale, 0, 0);
+        c.translate(C, C);
+        c.scale(z, z);
+        c.translate(-C, -C);
+      };
+
+      // With a node in focus, everything else goes on a background layer: faded, unlabelled and,
+      // where the browser can, blurred. The focus is then drawn sharp on top.
+      let back = ctx;
+      if (focus) {
+        let off = offscreen.current;
+        if (!off) off = offscreen.current = document.createElement('canvas');
+        if (off.width !== ctx.canvas.width) {
+          off.width = ctx.canvas.width;
+          off.height = ctx.canvas.height;
+        }
+        back = off.getContext('2d')!;
+        back.setTransform(1, 0, 0, 1, 0, 0);
+        back.clearRect(0, 0, off.width, off.height);
+        prep(back);
+      }
+      const FADE = 0.3;
+
+      // Edges, batched by colour, width and (quantised) opacity: a handful of strokes in all.
+      const strokeEdges = (c: CanvasRenderingContext2D, pick: (a: number, b: number) => boolean, fade: number) => {
+        const buckets = new Map<string, { color: string; w: number; a: number; list: number[] }>();
+        for (let k = 0; k < sc.edges.length; k++) {
+          const e = sc.edges[k];
+          if (!pick(e.a, e.b)) continue;
+          const a = Math.round(e.op * fade * (0.2 + 0.8 * Math.min(D[e.a], D[e.b])) * ALPHA_STEPS) / ALPHA_STEPS;
+          if (a <= 0) continue;
+          const key = `${e.color}|${e.w}|${a}`;
+          let b = buckets.get(key);
+          if (!b) {
+            b = { color: e.color, w: e.w, a, list: [] };
+            buckets.set(key, b);
+          }
+          b.list.push(k);
+        }
+        for (const b of buckets.values()) {
+          c.globalAlpha = b.a;
+          c.strokeStyle = b.color;
+          c.lineWidth = b.w;
+          c.beginPath();
+          for (const k of b.list) {
+            const e = sc.edges[k];
+            c.moveTo(X[e.a], Y[e.a]);
+            c.lineTo(X[e.b], Y[e.b]);
+          }
+          c.stroke();
+        }
+        c.globalAlpha = 1;
+      };
+      if (focus) strokeEdges(back, (a, b) => !(focus.has(a) && focus.has(b)), FADE);
+      else strokeEdges(ctx, () => true, 1);
 
       const circle = (x: number, y: number, d: number, fill: string, stroke: Stroke, alpha: number, glow: { color: string; blur: number } | null) => {
         ctx.globalAlpha = alpha;
@@ -371,85 +409,142 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
         ctx.textAlign = 'left';
       };
 
-      // Plain background nodes (unchanged, unlabelled, nothing special) are batched like edges and
-      // drawn first; everything that matters for the review is drawn on top, back to front.
+      // Plain nodes (unchanged, unlabelled, nothing special), and with a focus every node outside it,
+      // are batched by colour and opacity and drawn first. The rest is drawn on top, back to front.
       const plainBuckets = new Map<string, { fill: string; stroke: string; w: number; a: number; list: number[] }>();
       const special: number[] = [];
       for (let i = 0; i < N; i++) {
         const n = sc.nodes[i];
         const isHover = !!hov && hov.key === n.key && !hov.sat;
-        const plain = !n.glow && !n.open && !n.selected && !n.emph && !n.risk && !n.sats?.length && !n.border.dashed && !n.labelAlways && !isHover && labelOf(n, D[i], false) <= 0.01;
+        const plain = focus
+          ? !focus.has(i)
+          : !n.glow && !n.open && !n.selected && !n.emph && !n.risk && !n.sats?.length && !n.border.dashed && !n.labelAlways && !isHover && labelOf(n, D[i], false) <= 0.01;
         if (!plain) {
           special.push(i);
           continue;
         }
-        const a = Math.round(opOf(n, D[i]) * ALPHA_STEPS) / ALPHA_STEPS;
-        const key = `${n.color}|${n.border.color}|${n.border.w}|${a}`;
+        const a = Math.round(opOf(n, D[i]) * (focus ? FADE : 1) * ALPHA_STEPS) / ALPHA_STEPS;
+        const key = `${n.open ? G.panel : n.color}|${n.border.color}|${n.border.w}|${a}`;
         let b = plainBuckets.get(key);
         if (!b) {
-          b = { fill: n.color, stroke: n.border.color, w: n.border.w, a, list: [] };
+          b = { fill: n.open ? G.panel : n.color, stroke: n.border.color, w: n.border.w, a, list: [] };
           plainBuckets.set(key, b);
         }
         b.list.push(i);
       }
       for (const b of Array.from(plainBuckets.values()).sort((p, q) => p.a - q.a)) {
-        ctx.globalAlpha = b.a;
-        ctx.beginPath();
+        back.globalAlpha = b.a;
+        back.beginPath();
         for (const i of b.list) {
           const r = Math.max(0.5, sizeOf(i) / 2 - b.w / 2);
-          ctx.moveTo(X[i] + r, Y[i]);
-          ctx.arc(X[i], Y[i], r, 0, Math.PI * 2);
+          back.moveTo(X[i] + r, Y[i]);
+          back.arc(X[i], Y[i], r, 0, Math.PI * 2);
         }
-        ctx.fillStyle = b.fill;
-        ctx.fill();
-        ctx.lineWidth = b.w;
-        ctx.strokeStyle = b.stroke;
-        ctx.stroke();
+        back.fillStyle = b.fill;
+        back.fill();
+        back.lineWidth = b.w;
+        back.strokeStyle = b.stroke;
+        back.stroke();
       }
-      ctx.globalAlpha = 1;
+      back.globalAlpha = 1;
+
+      if (focus) {
+        // Composite the background, blurred, then draw the focus's own edges sharp.
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        if ('filter' in ctx) ctx.filter = `blur(${Math.max(1, 2.2 * scale).toFixed(1)}px)`;
+        ctx.drawImage(back.canvas, 0, 0);
+        if ('filter' in ctx) ctx.filter = 'none';
+        ctx.restore();
+        strokeEdges(ctx, (a, b) => focus.has(a) && focus.has(b), 1);
+      }
+
+      // Satellite positions (only around nodes in focus when there is one).
+      const sats: Array<{ i: number; s: GSat; x: number; y: number }> = [];
+      for (const i of special) {
+        const n = sc.nodes[i];
+        if (!n.sats?.length || (focus && !n.selected)) continue;
+        const k = n.sats.length;
+        const orbit = (n.base / 2 + 18 + k * 3) * (0.8 + 0.4 * D[i]);
+        n.sats.forEach((s, j) => {
+          const ang = (j / k) * Math.PI * 2 - Math.PI / 2 + phase * 0.3;
+          sats.push({ i, s, x: X[i] + Math.cos(ang) * orbit, y: Y[i] + Math.sin(ang) * orbit });
+        });
+      }
+
+      // Labels: highest priority first, and a label that would overlap one already placed is left
+      // out, so dense graphs stay readable. Hovering always shows a node's name.
+      const NODE_FONT = '500 11px Inter, system-ui, sans-serif';
+      const SAT_FONT = '500 9px ui-monospace, Menlo, monospace';
+      const widthOf = (t: string, font: string) => {
+        const key = `${font}|${t}`;
+        let w = widths.current.get(key);
+        if (w === undefined) {
+          ctx.font = font;
+          w = ctx.measureText(t).width;
+          widths.current.set(key, w);
+          if (widths.current.size > 20000) widths.current.clear();
+        }
+        return w;
+      };
+      type Cand = { key: string; x: number; y: number; w: number; h: number; prio: number };
+      const cands: Cand[] = [];
+      for (const i of special) {
+        const n = sc.nodes[i];
+        const isHover = !!hov && hov.key === n.key && !hov.sat;
+        const la = focus ? 1 : labelOf(n, D[i], isHover);
+        if (la <= 0.01) continue;
+        const size = sizeOf(i);
+        const prio = isHover ? 1000 : n.selected ? 900 : n.labelAlways ? 700 : n.emph ? 650 : focus ? 500 + D[i] : n.lit ? 300 + (n.risk ? 50 : 0) + D[i] * 10 : 100 + D[i] * 10;
+        cands.push({ key: `n${i}`, x: X[i] + size / 2 + 8, y: Y[i], w: widthOf(n.label, NODE_FONT), h: 13, prio });
+      }
+      sats.forEach((p, k) => {
+        const isHover = !!hov && hov.key === sc.nodes[p.i].key && hov.sat === p.s.key;
+        cands.push({ key: `s${k}`, x: p.x + p.s.d / 2 + 5, y: p.y, w: widthOf(p.s.label, SAT_FONT), h: 11, prio: isHover ? 1000 : sc.nodes[p.i].selected ? 800 : 400 });
+      });
+      cands.sort((a, b) => b.prio - a.prio);
+      const placed: Cand[] = [];
+      const shown = new Set<string>();
+      for (const c of cands.slice(0, 800)) {
+        const clash = placed.some((p) => c.x < p.x + p.w + 4 && p.x < c.x + c.w + 4 && Math.abs(c.y - p.y) < (c.h + p.h) / 2);
+        if (clash && c.prio < 1000) continue;
+        placed.push(c);
+        shown.add(c.key);
+      }
 
       special.sort((a, b) => D[a] - D[b]);
       for (const i of special) {
         const n = sc.nodes[i];
         const d = D[i];
         const size = sizeOf(i);
-        circle(X[i], Y[i], size, n.open ? G.panel : n.color, n.border, opOf(n, d), n.glow ? { color: n.glow.color, blur: size * n.glow.scale } : null);
         const isHover = !!hov && hov.key === n.key && !hov.sat;
-        text(n.label, X[i] + size / 2 + 8, Y[i], '500 11px Inter, system-ui, sans-serif', n.lit || n.selected || n.labelAlways || n.emph || isHover ? G.labelHi : G.labelLo, labelOf(n, d, isHover));
+        circle(X[i], Y[i], size, n.open ? G.panel : n.color, n.border, focus ? Math.max(0.85, opOf(n, d)) : opOf(n, d), n.glow ? { color: n.glow.color, blur: size * n.glow.scale } : null);
+        if (shown.has(`n${i}`)) text(n.label, X[i] + size / 2 + 8, Y[i], NODE_FONT, n.lit || n.selected || n.labelAlways || n.emph || isHover || focus ? G.labelHi : G.labelLo, focus ? 1 : labelOf(n, d, isHover));
         if (n.risk) badge(X[i] + size / 2 - 1, Y[i] - size / 2 + 1, n.risk.n, n.risk.color, designSize >= 600 ? 16 : 14);
       }
       ctx.globalAlpha = 1;
 
       // Satellites: symbols orbiting expanded components.
-      for (const i of special) {
-        const n = sc.nodes[i];
-        if (!n.sats?.length) continue;
-        const d = D[i];
-        const k = n.sats.length;
-        const orbit = (n.base / 2 + 18 + k * 3) * (0.8 + 0.4 * d);
-        n.sats.forEach((s, j) => {
-          const ang = (j / k) * Math.PI * 2 - Math.PI / 2 + phase * 0.3;
-          const sx = X[i] + Math.cos(ang) * orbit;
-          const sy = Y[i] + Math.sin(ang) * orbit;
-          const dimS = s.dim ?? 1;
-          ctx.globalAlpha = 0.45 * dimS;
-          ctx.strokeStyle = G.labelHi;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(X[i], Y[i]);
-          ctx.lineTo(sx, sy);
-          ctx.stroke();
-          circle(sx, sy, s.d, s.color, s.border, dimS, { color: s.color, blur: 6 });
-          if (s.risk) circle(sx + s.d / 2, sy - s.d / 2, 10, s.risk, { w: 1, color: G.panel }, dimS, null);
-          text(s.label, sx + s.d / 2 + 5, sy, '500 9px ui-monospace, Menlo, monospace', G.labelHi, dimS);
-          hitList.push({ key: n.key, sat: s.key, x: (C + (sx - C) * z) * toCss, y: (C + (sy - C) * z) * toCss, r: Math.max(6, (s.d / 2) * z * toCss) });
-        });
-      }
+      sats.forEach((p, k) => {
+        const n = sc.nodes[p.i];
+        const dimS = p.s.dim ?? 1;
+        ctx.globalAlpha = 0.45 * dimS;
+        ctx.strokeStyle = G.labelHi;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(X[p.i], Y[p.i]);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        circle(p.x, p.y, p.s.d, p.s.color, p.s.border, dimS, { color: p.s.color, blur: 6 });
+        if (p.s.risk) circle(p.x + p.s.d / 2, p.y - p.s.d / 2, 10, p.s.risk, { w: 1, color: G.panel }, dimS, null);
+        if (shown.has(`s${k}`)) text(p.s.label, p.x + p.s.d / 2 + 5, p.y, SAT_FONT, G.labelHi, dimS);
+        hitList.push({ key: n.key, sat: p.s.key, x: (C + (p.x - C) * z) * toCss, y: (C + (p.y - C) * z) * toCss, r: Math.max(6, (p.s.d / 2) * z * toCss) });
+      });
       ctx.globalAlpha = 1;
       ctx.restore();
 
       // Picking order: satellites first, then nodes from nearest to farthest.
-      const byDepth = Array.from({ length: N }, (_, i) => i).sort((a, b) => D[b] - D[a]);
+      const byDepth = Array.from({ length: N }, (_, i) => i).sort((a, b) => Number(inFocus(b)) - Number(inFocus(a)) || D[b] - D[a]);
       for (const i of byDepth) hitList.push({ key: sc.nodes[i].key, x: (C + (X[i] - C) * z) * toCss, y: (C + (Y[i] - C) * z) * toCss, r: Math.max(6, (sizeOf(i) / 2) * z * toCss) });
       hits.current = hitList;
     };
@@ -531,10 +626,11 @@ export function Globe({ scene, bg, designSize, radius, zoom = 1, onZoom, onPick,
         pinch = null;
         report(live.current, true);
       }
-      if (wasTap && onPickRef.current) {
+      if (wasTap) {
         const { x, y } = local(e);
         const h = pick(x, y);
-        if (h) onPickRef.current(h.key, h.sat);
+        if (h) onPickRef.current?.(h.key, h.sat);
+        else onBackgroundRef.current?.();
       }
       if (!pointers.size) {
         motion.dragging = false;

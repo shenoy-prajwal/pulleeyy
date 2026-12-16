@@ -44,6 +44,61 @@ export interface Rotation {
   /** Degrees per pixel dragged. */
   drag: number;
   auto: boolean;
+  /** A smooth turn in progress (see turnTo). */
+  turn?: { from: Quat; to: Quat; t0: number; ms: number } | null;
+}
+
+// ---------- quaternions, for smooth turns between two orientations ----------
+type Quat = [number, number, number, number];
+
+function toQuat(m: Mat): Quat {
+  const [m00, m01, m02, m10, m11, m12, m20, m21, m22] = m;
+  const tr = m00 + m11 + m22;
+  let q: Quat;
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2;
+    q = [0.25 * s, (m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s];
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+    q = [(m21 - m12) / s, 0.25 * s, (m01 + m10) / s, (m02 + m20) / s];
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+    q = [(m02 - m20) / s, (m01 + m10) / s, 0.25 * s, (m12 + m21) / s];
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+    q = [(m10 - m01) / s, (m02 + m20) / s, (m12 + m21) / s, 0.25 * s];
+  }
+  const n = Math.hypot(...q);
+  return q.map((v) => v / n) as Quat;
+}
+
+function fromQuat([w, x, y, z]: Quat): Mat {
+  return [
+    1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+    2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+    2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y),
+  ];
+}
+
+function slerp(a: Quat, b: Quat, t: number): Quat {
+  let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  const bb = dot < 0 ? (b.map((v) => -v) as Quat) : b;
+  dot = Math.abs(dot);
+  if (dot > 0.9995) {
+    const q = a.map((v, i) => v + (bb[i] - v) * t) as Quat;
+    const n = Math.hypot(...q);
+    return q.map((v) => v / n) as Quat;
+  }
+  const th = Math.acos(dot);
+  const s = Math.sin(th);
+  const wa = Math.sin((1 - t) * th) / s;
+  const wb = Math.sin(t * th) / s;
+  return a.map((v, i) => v * wa + bb[i] * wb) as Quat;
+}
+
+/** Turn smoothly to an orientation over `ms`, easing in and out. */
+export function turnTo(r: Rotation, target: Mat, ms = 500) {
+  r.turn = { from: toQuat(r.m), to: toQuat(target), t0: performance.now(), ms };
 }
 
 export const mainRot: Rotation = { m: startMatrix(25, -18), start: startMatrix(25, -18), drag: 0.4, auto: true };
@@ -52,15 +107,18 @@ export const motion = { dragging: false, speed: 0.4 };
 
 /** Drag: horizontal motion turns about the screen's vertical axis, vertical motion about its horizontal axis. */
 export function spin(r: Rotation, dx: number, dy: number) {
+  r.turn = null;
   r.m = matMul(matMul(rotY(dx * r.drag * DEG), rotX(-dy * r.drag * DEG)), r.m);
 }
 
-/** Turn so that the lattice point u faces the reader. */
-export function faceFront(r: Rotation, u: [number, number, number]) {
+/** Turn (smoothly) so that the lattice point u faces the reader. */
+export function faceFront(r: Rotation, u: [number, number, number], smooth = true) {
   const [x, y, z] = u;
   const yaw = Math.atan2(-x, z);
   const pitch = Math.atan2(y, Math.hypot(x, z));
-  r.m = matMul(rotX(pitch), rotY(yaw));
+  const target = matMul(rotX(pitch), rotY(yaw));
+  if (smooth) turnTo(r, target);
+  else r.m = target;
 }
 
 const subs = new Set<() => void>();
@@ -76,8 +134,15 @@ function tick(t: number) {
   }
   const dt = last ? Math.min(100, t - last) : 0;
   last = t;
+  for (const r of [mainRot, relRot]) {
+    if (!r.turn) continue;
+    const k = Math.min(1, (t - r.turn.t0) / r.turn.ms);
+    const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    r.m = fromQuat(slerp(r.turn.from, r.turn.to, e));
+    if (k >= 1) r.turn = null;
+  }
   // The design turns `speed` degrees every 40 ms.
-  if (mainRot.auto && !motion.dragging && dt) {
+  if (mainRot.auto && !motion.dragging && !mainRot.turn && dt) {
     mainRot.m = matMul(rotY(((motion.speed * dt) / 40) * DEG), mainRot.m);
     if (++ticks % 120 === 0) mainRot.m = clean(mainRot.m);
   }
@@ -94,6 +159,8 @@ export function onFrame(fn: () => void): () => void {
 }
 
 export function resetRotation() {
+  mainRot.turn = null;
+  relRot.turn = null;
   mainRot.m = mainRot.start.slice();
   relRot.m = relRot.start.slice();
 }
