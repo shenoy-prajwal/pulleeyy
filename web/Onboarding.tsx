@@ -281,7 +281,7 @@ export function Onboarding({ session, onDone, onDisconnected }: Props) {
             <div>
               <div className="eyebrow wide">Step 1 of 3</div>
               <h1>Connect GitHub</h1>
-              <p className="lead">Pulleeyy watches your open pull requests and reads each repository&rsquo;s default branch to build the component globes. It keeps the dashboard current on its own once connected.</p>
+              <p className="lead">pulleeyy keeps an eye on your open pull requests and reads each repository&rsquo;s default branch to build the component globes. It keeps the dashboard current on its own once connected.</p>
             </div>
             <div className="perms">
               <div className="eyebrow">Access requested</div>
@@ -483,7 +483,7 @@ export function Onboarding({ session, onDone, onDisconnected }: Props) {
           </>
         )}
       </div>
-      <p className="note" style={{ margin: 0 }}>Pulleeyy runs on your machine. It keeps its settings{auth?.via === 'token' ? ' and your token' : ''} in {session.dataDir} and only talks to GitHub.</p>
+      <p className="note" style={{ margin: 0 }}>pulleeyy runs on your machine. It keeps its settings{auth?.via === 'token' ? ' and your token' : ''} in {session.dataDir} and only talks to GitHub.</p>
     </div>
   );
 }
